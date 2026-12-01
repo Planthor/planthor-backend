@@ -1,9 +1,9 @@
-# Build Stage
+﻿# Build Stage
 FROM mcr.microsoft.com/dotnet/sdk:10.0-alpine AS build
 WORKDIR /src
 COPY . .
-RUN dotnet restore "src/Api/Api.csproj"
-RUN dotnet publish "src/Api/Api.csproj" -c Release -o /app/publish --no-restore
+RUN dotnet restore "src/Api/Api.csproj" && \
+    dotnet publish "src/Api/Api.csproj" -c Releaseelease -o /app/publish --no-restore
 
 # Runtime Stage
 FROM mcr.microsoft.com/dotnet/aspnet:10.0-alpine AS runtime
@@ -21,3 +21,4 @@ ENV Authentication__Keycloak__RequireHttpsMetadata="true"
 COPY --from=build /app/publish .
 HEALTHCHECK CMD wget -qO- http://localhost:8080/healthz || exit 1
 ENTRYPOINT ["dotnet", "Api.dll"]
+
