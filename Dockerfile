@@ -1,4 +1,4 @@
-# Build Stage
+﻿# Build Stage
 FROM mcr.microsoft.com/dotnet/sdk:10.0-alpine AS build
 WORKDIR /src
 COPY . .
@@ -21,3 +21,4 @@ ENV Authentication__Keycloak__RequireHttpsMetadata="true"
 COPY --from=build /app/publish .
 HEALTHCHECK CMD wget -qO- http://localhost:8080/healthz || exit 1
 ENTRYPOINT ["dotnet", "Api.dll"]
+
