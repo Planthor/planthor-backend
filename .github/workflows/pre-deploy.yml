@@ -142,7 +142,7 @@ jobs:
           GHCR_USERNAME: ${{ secrets.GHCR_PULL_USERNAME }}
           GHCR_TOKEN: ${{ secrets.GHCR_PULL_TOKEN }}
           ConnectionStrings__PlanthorDbContext: ${{ secrets.MONGODB_CONNECTION_STRING }}
-          ConnectionStrings__Quartz: ${{ secrets.QUARTZ_CONNECTION_STRING }}
+          QUARTZ_DB_PASSWORD: ${{ secrets.QUARTZ_DB_PASSWORD }}
           MediatR__LicenseKey: ${{ secrets.MEDIATR_LICENSE_KEY }}
           Authentication__Keycloak__ClientSecret: ${{ secrets.KEYCLOAK_CLIENT_SECRET }}
           Storage__S3__AccessKey: ${{ secrets.MINIO_ACCESS_KEY }}
@@ -155,13 +155,6 @@ jobs:
 
       - name: Upsert Argo CD application
         run: |
-          argocd app create "$APP_NAME" \
-            --upsert \
-            --project default \
-            --repo "${{ github.server_url }}/${{ github.repository }}.git" \
-            --revision main \
-            --path "$MANIFEST_PATH" \
-            --dest-server https://kubernetes.default.svc \
-            --dest-namespace "$APP_NAMESPACE" \
-            --sync-option ServerSideApply=true
+          # Single source of truth for the Application spec: k8s/argocd/application.yaml
+          argocd app create --upsert -f k8s/argocd/application.yaml
           argocd app get "$APP_NAME" --refresh

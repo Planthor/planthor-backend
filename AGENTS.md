@@ -77,6 +77,11 @@ Target: Talos Kubernetes on Proxmox, deployed by Argo CD. See
 - `k8s/`: raw manifests (namespace `planthor-backend`); `kustomization.yaml`
   only lists resources and the image so Argo CD can override the tag.
 - `k8s/bootstrap/`: one-time admin setup, **not** synced by Argo CD.
+- `k8s/argocd/application.yaml`: the Argo CD Application (applied by Pre-deploy
+  with `argocd app create --upsert -f`), **not** in `kustomization.yaml`.
+- `k8s/postgres/`: in-cluster Quartz PostgreSQL (StatefulSet, sync-wave -1).
+  `quartz-schema.sql` mirrors `infrastructure/quartz/tables_postgres.sql`;
+  update both when upgrading Quartz.
 - Secrets are never in git; they are created by `k8s/scripts/create-secrets.sh`.
 - Image: private `ghcr.io/devops-self-training/planthor-backend`, pulled via `ghcr-pull-secret`.
 - Pods run under Pod Security `restricted`: keep non-root, read-only root FS,

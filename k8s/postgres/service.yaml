@@ -1,0 +1,20 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: quartz-postgres
+  namespace: planthor-backend
+  labels:
+    app.kubernetes.io/name: quartz-postgres
+    app.kubernetes.io/component: database
+    app.kubernetes.io/part-of: planthor
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: quartz-postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+      protocol: TCP

@@ -2,7 +2,7 @@
 #   kubectl apply -f k8s/bootstrap/deployer-rbac.yaml
 #
 # Gives the Pre-deploy workflow (running on the ARC `homelab-runner` scale set)
-# a token that can ONLY manage the two secrets in the planthor-backend namespace.
+# a token that can ONLY manage the three secrets in the planthor-backend namespace.
 # The shared ARC runner ServiceAccount is deliberately left without permissions,
 # so other repos in the org using homelab-runner cannot read these secrets.
 apiVersion: v1
@@ -32,7 +32,7 @@ rules:
     verbs: ["create"]
   - apiGroups: [""]
     resources: ["secrets"]
-    resourceNames: ["ghcr-pull-secret", "planthor-backend-secrets"]
+    resourceNames: ["ghcr-pull-secret", "planthor-backend-secrets", "quartz-postgres"]
     verbs: ["get", "patch", "update"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

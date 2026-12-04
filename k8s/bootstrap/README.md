@@ -56,5 +56,5 @@ mc admin policy attach lab planthor-avatars-rw --user planthor-backend
 | `ARGOCD_AUTH_TOKEN` | secret | from step 2 |
 | `GHCR_PULL_USERNAME`, `GHCR_PULL_TOKEN` | secret | PAT with `read:packages` (cluster pulls `ghcr.io/devops-self-training/planthor-backend`; push uses the workflow `GITHUB_TOKEN`) |
 | `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY` | secret | from step 3 |
-| `MONGODB_CONNECTION_STRING`, `QUARTZ_CONNECTION_STRING`, `MEDIATR_LICENSE_KEY`, `KEYCLOAK_CLIENT_SECRET`, `STRAVA_*` | secret | app config |
+| `QUARTZ_DB_PASSWORD` (letters/digits), `MONGODB_CONNECTION_STRING`, `MEDIATR_LICENSE_KEY`, `KEYCLOAK_CLIENT_SECRET`, `STRAVA_*` | secret | app config |
 | `ARGOCD_SERVER` | variable (optional) | default `argocd-server.argocd.svc.cluster.local` |

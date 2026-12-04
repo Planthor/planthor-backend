@@ -1,0 +1,109 @@
+# Dedicated PostgreSQL for the Quartz.NET persistent job store.
+# Single replica on Longhorn; the Quartz schema is applied from the
+# `quartz-postgres-initdb` ConfigMap on first start (empty volume only).
+# Password comes from Secret `quartz-postgres` (k8s/scripts/create-secrets.sh).
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: quartz-postgres
+  namespace: planthor-backend
+  labels:
+    app.kubernetes.io/name: quartz-postgres
+    app.kubernetes.io/component: database
+    app.kubernetes.io/part-of: planthor
+  annotations:
+    # Sync before the API so Quartz finds its database at startup.
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  serviceName: quartz-postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: quartz-postgres
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: quartz-postgres
+        app.kubernetes.io/component: database
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70 # `postgres` user in the alpine image
+        runAsGroup: 70
+        fsGroup: 70
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          ports:
+            - name: postgres
+              containerPort: 5432
+              protocol: TCP
+          env:
+            - name: POSTGRES_DB
+              value: quartz
+            - name: POSTGRES_USER
+              value: quartz
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: quartz-postgres
+                  key: password
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "quartz", "-d", "quartz", "-h", "127.0.0.1"]
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-U", "quartz", "-d", "quartz", "-h", "127.0.0.1"]
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: initdb
+              mountPath: /docker-entrypoint-initdb.d
+              readOnly: true
+            - name: run
+              mountPath: /var/run/postgresql
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: initdb
+          configMap:
+            name: quartz-postgres-initdb
+        - name: run
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          app.kubernetes.io/name: quartz-postgres
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: longhorn
+        resources:
+          requests:
+            storage: 5Gi

@@ -10,6 +10,7 @@ cluster (Talos on Proxmox), deployed by Argo CD from this folder.
 | Ingress | `planthor-api.honle.fun` → ingress-nginx (MetalLB `192.168.1.250`) |
 | Argo CD app | `planthor-backend` (project `default`, path `k8s`, revision `main`) |
 | Avatar storage | In-cluster MinIO, bucket `planthor-avatars` |
+| Quartz job store | In-cluster PostgreSQL 16 `quartz-postgres` (StatefulSet, Longhorn 5Gi) |
 
 ## Layout
 
@@ -23,11 +24,18 @@ k8s/
 ├── service.yaml            # ClusterIP :80 → :8080
 ├── ingress.yaml            # nginx, HTTP only (no cert-manager in the cluster)
 ├── pdb.yaml                # minAvailable: 1
+├── postgres/               # Quartz PostgreSQL, sync-wave -1 (ready before the API)
+│   ├── statefulset.yaml    # postgres:16-alpine, uid 70, Longhorn PVC
+│   ├── service.yaml        # quartz-postgres:5432
+│   ├── networkpolicy.yaml  # only API pods may connect
+│   └── quartz-schema.sql   # → ConfigMap quartz-postgres-initdb (runs on empty volume)
+├── argocd/
+│   └── application.yaml    # Argo CD Application, NOT in kustomization.yaml
 ├── bootstrap/              # one-time admin setup, NOT synced by Argo CD
 │   ├── README.md
 │   └── deployer-rbac.yaml
 └── scripts/
-    └── create-secrets.sh   # creates ghcr-pull-secret + planthor-backend-secrets
+    └── create-secrets.sh   # ghcr-pull-secret, quartz-postgres, planthor-backend-secrets
 ```
 
 `kustomization.yaml` exists only so Argo CD can override the image tag
@@ -65,7 +73,7 @@ created by `scripts/create-secrets.sh` from GitHub secrets:
 | Env var in pod | GitHub secret |
 |---|---|
 | `ConnectionStrings__PlanthorDbContext` | `MONGODB_CONNECTION_STRING` |
-| `ConnectionStrings__Quartz` | `QUARTZ_CONNECTION_STRING` (PostgreSQL) |
+| `ConnectionStrings__Quartz` | built from `QUARTZ_DB_PASSWORD` → `Host=quartz-postgres;Database=quartz;Username=quartz;...` |
 | `MediatR__LicenseKey` | `MEDIATR_LICENSE_KEY` |
 | `Authentication__Keycloak__ClientSecret` | `KEYCLOAK_CLIENT_SECRET` |
 | `Storage__S3__AccessKey` / `Storage__S3__SecretKey` | `MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY` |
@@ -74,8 +82,35 @@ created by `scripts/create-secrets.sh` from GitHub secrets:
 The image pull secret `ghcr-pull-secret` comes from `GHCR_PULL_USERNAME` /
 `GHCR_PULL_TOKEN` (PAT with `read:packages`).
 
-MongoDB, PostgreSQL and Keycloak are **not** deployed by these manifests. They
-must already exist and be reachable from the cluster.
+`QUARTZ_DB_PASSWORD` also fills the `quartz-postgres` Secret used by the
+database itself. PostgreSQL only reads it when the volume is first initialised;
+to rotate it later, run `ALTER USER quartz PASSWORD '...'` in the pod as well.
+
+MongoDB and Keycloak are **not** deployed by these manifests. They must already
+exist and be reachable from the cluster.
+
+## Quartz PostgreSQL
+
+- Schema `postgres/quartz-schema.sql` is a copy of
+  `infrastructure/quartz/tables_postgres.sql` (kustomize cannot read files
+  outside `k8s/`). Keep both in sync when upgrading Quartz.
+- It runs only on an empty volume. For schema changes on an existing database,
+  apply the migration manually:
+  `kubectl -n planthor-backend exec -it quartz-postgres-0 -- psql -U quartz -d quartz`
+- Data lives in PVC `data-quartz-postgres-0` (Longhorn). It survives syncs,
+  pod restarts and deleting the Argo CD Application; delete the PVC to reset.
+- Backup: `kubectl -n planthor-backend exec quartz-postgres-0 -- pg_dump -U quartz quartz > quartz.sql`
+
+## Argo CD Application
+
+`argocd/application.yaml` is the single definition of the app. Pre-deploy runs
+`argocd app create --upsert -f k8s/argocd/application.yaml` on every push to
+`main`, which resets the image to `latest`; Deploy then pins the commit SHA.
+Sync is manual (driven by the Deploy workflow). To register it by hand:
+
+```bash
+kubectl apply -n argocd -f k8s/argocd/application.yaml
+```
 
 ## CI/CD flow
 
@@ -129,7 +164,9 @@ NAMESPACE=planthor-backend ./k8s/scripts/create-secrets.sh
 |---|---|
 | `ImagePullBackOff` | `ghcr-pull-secret` exists and the PAT has `read:packages` on `devops-self-training/planthor-backend` |
 | `CreateContainerConfigError` | `planthor-backend-secrets` missing → re-run Pre-deploy or the script |
-| Pod crash: `ConnectionStrings:Quartz is required` | `QUARTZ_CONNECTION_STRING` secret empty |
+| Pod crash: `ConnectionStrings:Quartz is required` | `planthor-backend-secrets` missing → re-run Pre-deploy |
+| API logs `password authentication failed for user "quartz"` | `QUARTZ_DB_PASSWORD` changed after first init → `ALTER USER` (see above) |
+| `quartz-postgres-0` Pending | Longhorn PVC not bound: `kubectl -n planthor-backend describe pvc data-quartz-postgres-0` |
 | Pod crash: `Storage:S3:... is not configured` | MinIO keys missing, or ConfigMap S3 values wrong |
 | Avatar upload `AccessDenied` | MinIO user policy covers `planthor-avatars/*` |
 | Avatar URL 403 in clients | `mc anonymous set download lab/planthor-avatars/avatars` |

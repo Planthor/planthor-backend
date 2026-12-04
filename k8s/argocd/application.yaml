@@ -1,0 +1,40 @@
+# Argo CD Application for planthor-backend. NOT part of kustomization.yaml.
+#
+# Applied by the Pre-deploy workflow:
+#   argocd app create --upsert -f k8s/argocd/application.yaml
+# or once by hand:
+#   kubectl apply -n argocd -f k8s/argocd/application.yaml
+#
+# Sync is manual on purpose: deploy.yml sets the image tag and runs the sync.
+# No resources-finalizer: deleting the Application leaves workloads and the
+# Quartz PostgreSQL volume in place.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: planthor-backend
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: planthor
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/devops-self-training/planthor-backend.git
+    targetRevision: main
+    path: k8s
+    kustomize:
+      images:
+        - ghcr.io/devops-self-training/planthor-backend:latest
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: planthor-backend
+  syncPolicy:
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+    retry:
+      limit: 3
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 2m
+  revisionHistoryLimit: 10
