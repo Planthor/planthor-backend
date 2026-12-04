@@ -13,3 +13,7 @@ spec:
       port: 80
       targetPort: http
       protocol: TCP
+    - name: metrics
+      port: 9464
+      targetPort: metrics
+      protocol: TCP

@@ -4,6 +4,7 @@ using Adapters.Strava;
 using Api.ExceptionHandling;
 using Api.Filters;
 using Api.Routing;
+using Api.Telemetry;
 using Application;
 using Application.Interfaces;
 using Infrastructure;
@@ -81,6 +82,7 @@ try
     builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 
     builder.Services.AddHealthChecks();
+    builder.AddPlanthorTelemetry();
 
     builder.Services.AddControllers(options =>
     {
@@ -118,6 +120,7 @@ try
     }
 
     app.UseExceptionHandler();
+    app.UsePlanthorMetricsEndpoint(); // before HTTP logging: scrapes are not logged
     app.UseHttpLogging();
     app.UseAuthentication();
     app.UseAuthorization();

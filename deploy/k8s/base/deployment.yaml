@@ -41,6 +41,9 @@ spec:
             - name: http
               containerPort: 8080
               protocol: TCP
+            - name: metrics
+              containerPort: 9464
+              protocol: TCP
           envFrom:
             - configMapRef:
                 name: planthor-backend-config
@@ -62,7 +65,7 @@ spec:
             httpGet:
               path: /v1/healthz
               port: http
-            periodSeconds: 20
+            periodSeconds: 60
             timeoutSeconds: 3
             failureThreshold: 3
           resources:

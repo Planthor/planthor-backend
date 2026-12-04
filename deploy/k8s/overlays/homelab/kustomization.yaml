@@ -9,6 +9,19 @@ resources:
   - ../../base
   - configmap.yaml   # Keycloak URL, MinIO endpoints, Strava redirect
   - ingress.yaml     # planthor-api.honle.fun
+  - servicemonitor.yaml  # Prometheus scrape (kube-prometheus-stack in `monitoring`)
 images:
   - name: ghcr.io/devops-self-training/planthor-backend
     newTag: latest
+
+# Grafana dashboard. The kube-prometheus-stack Grafana sidecar loads every ConfigMap
+# labelled grafana_dashboard=1 in any namespace. Fixed name so edits replace it in place.
+# JSON is generated: edit deploy/k8s/tools/grafana/generate-dashboard.py and rerun it.
+configMapGenerator:
+  - name: planthor-backend-grafana-dashboard
+    files:
+      - dashboards/planthor-backend.json
+    options:
+      disableNameSuffixHash: true
+      labels:
+        grafana_dashboard: "1"
