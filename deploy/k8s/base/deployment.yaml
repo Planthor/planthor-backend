@@ -55,13 +55,11 @@ spec:
               port: http
             periodSeconds: 5
             failureThreshold: 24
-          # Startup probe stays fast so rollouts are not slowed; after that the
-          # health endpoint is checked once a minute.
           readinessProbe:
             httpGet:
               path: /v1/healthz
               port: http
-            periodSeconds: 60
+            periodSeconds: 10
             timeoutSeconds: 3
           livenessProbe:
             httpGet:

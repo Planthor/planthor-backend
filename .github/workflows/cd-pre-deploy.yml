@@ -84,10 +84,11 @@ jobs:
           kubectl kustomize "$MANIFEST_PATH" > rendered.yaml
           curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz \
             | tar xz kubeconform
-          # CRDs (ServiceMonitor) are validated against the datree CRD catalog.
+          # CRDs (ServiceMonitor) are validated against the datree CRD catalog, pinned to a
+          # commit so upstream changes cannot break or silently change validation.
           ./kubeconform -strict -summary \
             -schema-location default \
-            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/a156431e79b70bc42c4a280a90abc1d5f1045e69/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
             rendered.yaml
 
   build-image:

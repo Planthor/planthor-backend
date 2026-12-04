@@ -1,6 +1,15 @@
-"""Generates dashboards/planthor-backend.json. Run: python3 generate.py planthor-backend.json"""
+"""Generates the planthor-backend Grafana dashboard.
+
+Run from the repo root:
+    python3 deploy/k8s/tools/grafana/generate-dashboard.py
+Writes deploy/k8s/overlays/homelab/dashboards/planthor-backend.json (or the path in argv[1]).
+"""
 import json
 import sys
+from pathlib import Path
+
+DEFAULT_OUT = (Path(__file__).resolve().parents[2]
+               / "overlays/homelab/dashboards/planthor-backend.json")
 
 DS = {"type": "prometheus", "uid": "${datasource}"}
 NS = 'namespace="$namespace"'
@@ -251,7 +260,8 @@ dashboard = {
     "panels": panels,
 }
 
-with open(sys.argv[1], "w") as f:
+out = Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_OUT
+with open(out, "w") as f:
     json.dump(dashboard, f, indent=2)
     f.write("\n")
 print(f"{len(panels)} panels")

@@ -16,6 +16,7 @@ images:
 
 # Grafana dashboard. The kube-prometheus-stack Grafana sidecar loads every ConfigMap
 # labelled grafana_dashboard=1 in any namespace. Fixed name so edits replace it in place.
+# JSON is generated: edit deploy/k8s/tools/grafana/generate-dashboard.py and rerun it.
 configMapGenerator:
   - name: planthor-backend-grafana-dashboard
     files:
