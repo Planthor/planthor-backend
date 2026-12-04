@@ -1,0 +1,14 @@
+# Homelab overlay: Talos cluster on Proxmox (ingress-nginx, Longhorn, MinIO).
+# Argo CD source path: deploy/k8s/overlays/homelab
+# The image tag below is overridden at deploy time (`argocd app set --kustomize-image`).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: planthor-backend
+resources:
+  - namespace.yaml
+  - ../../base
+  - configmap.yaml   # Keycloak URL, MinIO endpoints, Strava redirect
+  - ingress.yaml     # planthor-api.honle.fun
+images:
+  - name: ghcr.io/devops-self-training/planthor-backend
+    newTag: latest

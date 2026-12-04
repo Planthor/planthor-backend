@@ -89,10 +89,12 @@ tests/
 ├── UnitTests/              # Domain & Application layer tests
 └── ApiTests/               # API tests with MongoDB and PostgreSQL Testcontainers
 
-infrastructure/
-├── compose.yaml            # Docker Compose services
-├── keycloak/realms/         # Keycloak realm configuration
-└── quartz/                 # Quartz PostgreSQL initialization schema
+deploy/                     # all DevOps files — see deploy/README.md
+├── docker-compose/         # local infra: compose.yaml, keycloak/realms, quartz schema
+├── k8s/                    # Kubernetes manifests (base + overlays/homelab)
+├── argocd/                 # Argo CD Application
+├── bootstrap/              # one-time cluster admin setup
+└── scripts/                # create-secrets.sh
 ```
 
 ---
@@ -156,7 +158,7 @@ Quartz requires `ConnectionStrings:Quartz` in every environment. The checked-in
 for the default Compose service at `localhost:5433`. If you override Compose's
 `QUARTZ_DB_*` values, also update the API connection string. Missing, empty, or
 whitespace values cause startup to fail; there is no in-memory fallback.
-See the [Quartz PostgreSQL setup guide](infrastructure/README.md#quartz-postgresql).
+See the [Quartz PostgreSQL setup guide](deploy/docker-compose/README.md#quartz-postgresql).
 
 #### Step 3: Build & Run the Application
 
@@ -387,7 +389,7 @@ Replace the PostgreSQL placeholders with a database reachable from the container
 and provision the Quartz schema before starting the API. When attaching the API
 to the Compose `app_network`, use `quartz-postgres:5432`; `localhost:5433` is for
 an API running on the host. An `--env-file` deployment must also supply
-`ConnectionStrings__Quartz`. See [connection settings](infrastructure/README.md#connection-settings).
+`ConnectionStrings__Quartz`. See [connection settings](deploy/docker-compose/README.md#connection-settings).
 
 ### Cloud Service Configuration
 
@@ -438,7 +440,7 @@ The deployment service account needs permission to deploy Cloud Run revisions (`
 
 #### Container image publishing
 
-Pushes to `main` run the **Pre-deploy** workflow, which publishes the backend image to GitHub Container Registry (`ghcr.io/devops-self-training/planthor-backend`, tags `<commit-sha>` and `latest`) using the workflow `GITHUB_TOKEN` (`packages: write`). The image is then rolled out to Kubernetes by Argo CD — see [`k8s/README.md`](k8s/README.md).
+Pushes to `main` run the **Pre-deploy** workflow, which publishes the backend image to GitHub Container Registry (`ghcr.io/devops-self-training/planthor-backend`, tags `<commit-sha>` and `latest`) using the workflow `GITHUB_TOKEN` (`packages: write`). The image is then rolled out to Kubernetes by Argo CD — see [`deploy/README.md`](deploy/README.md).
 
 #### Strava
 
@@ -548,7 +550,7 @@ dotnet watch run
 connection string. Check JSON settings and environment overrides, then restart
 the API. The default host endpoint is `localhost:5433`; containers on the Compose
 network use `quartz-postgres:5432`. See the
-[Quartz troubleshooting guide](infrastructure/README.md#troubleshooting) for
+[Quartz troubleshooting guide](deploy/docker-compose/README.md#troubleshooting) for
 schema checks and why completed triggers may no longer have rows.
 
 ### MongoDB Connection Failed
@@ -569,7 +571,7 @@ schema checks and why completed triggers may no longer have rows.
 **Solution:**
 
 1. Verify Keycloak is running: `http://localhost:8180`
-2. Check realm configuration: `infrastructure/keycloak/realms/planthor-realm.json`
+2. Check realm configuration: `deploy/docker-compose/keycloak/realms/planthor-realm.json`
 3. Ensure `Authentication:Authority` and `Authentication:Audience` are correct
 4. For development, set `Authentication:RequireHttpsMetadata` to `false`
 

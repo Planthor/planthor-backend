@@ -1050,7 +1050,7 @@ fabric.properties
 
 !/gradle/wrapper/gradle-wrapper.jar
 
-infrastructure/keycloak/processed_realms
+deploy/docker-compose/keycloak/processed_realms
 
 # Antigravity MCP config
 .agents/mcp_config.json

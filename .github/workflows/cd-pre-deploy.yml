@@ -1,6 +1,6 @@
 name: Pre-deploy
 
-# Main-only. Build/test (reuses build-test.yml), publish the image to GHCR, validate manifests, then prepare the
+# Main-only. Build/test (reuses ci-build-test.yml), publish the image to GHCR, validate manifests, then prepare the
 # cluster (namespace + pull secret + app secret) and upsert the Argo CD app.
 # On success for `main`, the Deploy workflow is triggered via workflow_run.
 
@@ -17,12 +17,12 @@ env:
   IMAGE_NAME: ghcr.io/devops-self-training/planthor-backend
   APP_NAME: planthor-backend
   APP_NAMESPACE: planthor-backend
-  MANIFEST_PATH: k8s
+  MANIFEST_PATH: deploy/k8s/overlays/homelab
 
 jobs:
   test:
     name: Build and test
-    uses: ./.github/workflows/build-test.yml
+    uses: ./.github/workflows/ci-build-test.yml
     permissions:
       contents: read
 
@@ -33,6 +33,12 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
+
+      - name: Quartz schema copies in sync
+        run: |
+          cmp deploy/docker-compose/quartz/tables_postgres.sql \
+              deploy/k8s/base/postgres/quartz-schema.sql \
+            || { echo "::error::deploy/k8s/base/postgres/quartz-schema.sql differs from deploy/docker-compose/quartz/tables_postgres.sql"; exit 1; }
 
       - name: Render and validate
         run: |
@@ -151,10 +157,10 @@ jobs:
           Strava__ClientSecret: ${{ secrets.STRAVA_CLIENT_SECRET }}
           Strava__WebhookVerifyToken: ${{ secrets.STRAVA_WEBHOOK_VERIFY_TOKEN }}
           Strava__StateEncryptionKey: ${{ secrets.STRAVA_STATE_ENCRYPTION_KEY }}
-        run: ./k8s/scripts/create-secrets.sh
+        run: ./deploy/scripts/create-secrets.sh
 
       - name: Upsert Argo CD application
         run: |
-          # Single source of truth for the Application spec: k8s/argocd/application.yaml
-          argocd app create --upsert -f k8s/argocd/application.yaml
+          # Single source of truth for the Application spec: deploy/argocd/application.yaml
+          argocd app create --upsert -f deploy/argocd/application.yaml
           argocd app get "$APP_NAME" --refresh

@@ -1,7 +1,6 @@
 -- Quartz.NET 3.18.2 PostgreSQL schema.
 -- Source: https://github.com/quartznet/quartznet/blob/v3.18.2/database/tables/tables_postgres.sql
--- Copy of infrastructure/quartz/tables_postgres.sql (kustomize cannot load files
--- outside k8s/). Runs only on an empty data volume. Keep both files in sync.
+-- This file is mounted only into a fresh dedicated PostgreSQL data volume.
 
 DO $$
   DECLARE DropDb INT := 1;

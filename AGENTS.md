@@ -57,7 +57,7 @@ dotnet build -c Release
 dotnet test -c Release                                  # needs Docker (Testcontainers)
 dotnet test tests/UnitTests/Infrastructure.Tests        # single project, no Docker
 
-cd infrastructure && docker compose up -d                # local Mongo, Postgres, Keycloak
+docker compose -f deploy/docker-compose/compose.yaml up -d   # local Mongo, Postgres, Keycloak
 dotnet run --project src/Api                             # https://localhost:7259, http://localhost:5008
 ```
 
@@ -66,23 +66,26 @@ real secrets. Gitleaks config is in `.gitleaks.toml`.
 
 Configuration keys use `Section:Key` in JSON and `Section__Key` as env vars.
 When adding a setting, update `appsettings.json`, `.env.example`, the README
-config table, and `k8s/configmap.yaml` (or `k8s/scripts/create-secrets.sh` +
+config table, and `deploy/k8s/overlays/homelab/configmap.yaml` (or
+`deploy/scripts/create-secrets.sh` +
 the workflow env if it is secret).
 
 ## Deployment (do not break)
 
-Target: Talos Kubernetes on Proxmox, deployed by Argo CD. See
-[`k8s/README.md`](k8s/README.md) for details.
+Target: Talos Kubernetes on Proxmox, deployed by Argo CD. All DevOps files live
+under `deploy/`; see [`deploy/README.md`](deploy/README.md).
 
-- `k8s/`: raw manifests (namespace `planthor-backend`); `kustomization.yaml`
-  only lists resources and the image so Argo CD can override the tag.
-- `k8s/bootstrap/`: one-time admin setup, **not** synced by Argo CD.
-- `k8s/argocd/application.yaml`: the Argo CD Application (applied by Pre-deploy
-  with `argocd app create --upsert -f`), **not** in `kustomization.yaml`.
-- `k8s/postgres/`: in-cluster Quartz PostgreSQL (StatefulSet, sync-wave -1).
-  `quartz-schema.sql` mirrors `infrastructure/quartz/tables_postgres.sql`;
-  update both when upgrading Quartz.
-- Secrets are never in git; they are created by `k8s/scripts/create-secrets.sh`.
+- `deploy/docker-compose/`: local dev infrastructure (Mongo, Quartz Postgres, Keycloak).
+- `deploy/k8s/base/`: raw manifests with nothing cluster-specific (no namespace,
+  hosts or env values). `deploy/k8s/overlays/homelab/` adds namespace, ConfigMap,
+  Ingress and the image tag; Argo CD deploys the overlay.
+- `deploy/k8s/base/postgres/`: in-cluster Quartz PostgreSQL (StatefulSet,
+  sync-wave -1). `quartz-schema.sql` must stay byte-identical to
+  `deploy/docker-compose/quartz/tables_postgres.sql` (CI checks with `cmp`).
+- `deploy/argocd/application.yaml`: the Argo CD Application (applied by Pre-deploy
+  with `argocd app create --upsert -f`), **not** part of any kustomization.
+- `deploy/bootstrap/`: one-time admin setup, **not** synced by Argo CD.
+- Secrets are never in git; they are created by `deploy/scripts/create-secrets.sh`.
 - Image: private `ghcr.io/devops-self-training/planthor-backend`, pulled via `ghcr-pull-secret`.
 - Pods run under Pod Security `restricted`: keep non-root, read-only root FS,
   dropped capabilities, seccomp `RuntimeDefault`.
@@ -92,9 +95,9 @@ Workflows (`.github/workflows/`):
 
 | File | Trigger | Does |
 |---|---|---|
-| `build-test.yml` | PR, non-main push, `workflow_call` | build + test only |
-| `pre-deploy.yml` | push to `main` | test, validate manifests, push image, create secrets, `argocd app create --upsert` |
-| `deploy.yml` | after Pre-deploy succeeds / manual | `argocd app set` image → sync → wait healthy |
+| `ci-build-test.yml` | PR, non-main push, `workflow_call` | build + test only |
+| `cd-pre-deploy.yml` | push to `main` | test, validate manifests, push image, create secrets, `argocd app create --upsert` |
+| `cd-deploy.yml` | after Pre-deploy succeeds / manual | `argocd app set` image → sync → wait healthy |
 
 Cluster jobs run on the self-hosted ARC runner `homelab-runner`; image
 build/test jobs run on `ubuntu-latest` (ARC runners have no Docker daemon).
@@ -104,6 +107,6 @@ build/test jobs run on `ubuntu-latest` (ARC runners have no Docker daemon).
 - Keep changes scoped to the request; no drive-by refactors.
 - Add or update tests with behavior changes; run the affected test project.
 - Do not commit, push, or apply anything to the cluster unless asked.
-- Do not edit `k8s/bootstrap/` or Argo CD / cluster settings without explicit
+- Do not edit `deploy/bootstrap/` or Argo CD / cluster settings without explicit
   approval: they affect the shared homelab cluster.
 - Commit messages: Conventional Commits (`feat:`, `fix:`, `chore:`, ...).

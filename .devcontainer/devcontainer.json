@@ -2,7 +2,7 @@
   "name": "planthor-backend-ws",
   "dockerComposeFile": [
     "docker-compose.yml",
-    "../infrastructure/compose.yaml"
+    "../deploy/docker-compose/compose.yaml"
   ],
   "service": "planthorwebapi",
   "workspaceFolder": "/workspace/planthorwebapi",

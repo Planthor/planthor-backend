@@ -1,52 +1,73 @@
-# Kubernetes deployment
+# Deployment
 
-Raw manifests for running the Planthor Web API on the homelab Kubernetes
-cluster (Talos on Proxmox), deployed by Argo CD from this folder.
+Everything this fork adds to run the Planthor Web API: local Docker Compose
+infrastructure and the homelab Kubernetes deployment (Talos on Proxmox, Argo CD).
 
 | | |
 |---|---|
 | Namespace | `planthor-backend` (Pod Security: `restricted`) |
 | Image | `ghcr.io/devops-self-training/planthor-backend` (private, pulled with `ghcr-pull-secret`) |
 | Ingress | `planthor-api.honle.fun` → ingress-nginx (MetalLB `192.168.1.250`) |
-| Argo CD app | `planthor-backend` (project `default`, path `k8s`, revision `main`) |
+| Argo CD app | `planthor-backend` (project `default`, path `deploy/k8s/overlays/homelab`, revision `main`) |
 | Avatar storage | In-cluster MinIO, bucket `planthor-avatars` |
 | Quartz job store | In-cluster PostgreSQL 16 `quartz-postgres` (StatefulSet, Longhorn 5Gi) |
 
 ## Layout
 
 ```
-k8s/
-├── kustomization.yaml      # resource list + image tag (overridden by Argo CD on deploy)
-├── namespace.yaml
-├── serviceaccount.yaml     # app SA, references ghcr-pull-secret
-├── configmap.yaml          # non-secret settings (env vars)
-├── deployment.yaml         # 2 replicas, probes on /v1/healthz, non-root, read-only FS
-├── service.yaml            # ClusterIP :80 → :8080
-├── ingress.yaml            # nginx, HTTP only (no cert-manager in the cluster)
-├── pdb.yaml                # minAvailable: 1
-├── postgres/               # Quartz PostgreSQL, sync-wave -1 (ready before the API)
-│   ├── statefulset.yaml    # postgres:16-alpine, uid 70, Longhorn PVC
-│   ├── service.yaml        # quartz-postgres:5432
-│   ├── networkpolicy.yaml  # only API pods may connect
-│   └── quartz-schema.sql   # → ConfigMap quartz-postgres-initdb (runs on empty volume)
+deploy/
+├── docker-compose/              # local dev infra (Mongo, Quartz Postgres, Keycloak, pgAdmin)
+│   ├── compose.yaml             # see docker-compose/README.md
+│   ├── keycloak/realms/
+│   ├── mongodb/
+│   └── quartz/tables_postgres.sql
+├── k8s/
+│   ├── base/                    # raw manifests, nothing specific to one cluster
+│   │   ├── kustomization.yaml
+│   │   ├── serviceaccount.yaml  # app SA, references ghcr-pull-secret
+│   │   ├── deployment.yaml      # 2 replicas, probes on /v1/healthz, non-root, read-only FS
+│   │   ├── service.yaml         # ClusterIP :80 → :8080
+│   │   ├── pdb.yaml             # minAvailable: 1
+│   │   └── postgres/            # Quartz PostgreSQL, sync-wave -1 (ready before the API)
+│   │       ├── statefulset.yaml # postgres:16-alpine, uid 70, Longhorn PVC
+│   │       ├── service.yaml     # quartz-postgres:5432
+│   │       ├── networkpolicy.yaml
+│   │       └── quartz-schema.sql  # byte-identical copy of docker-compose/quartz/tables_postgres.sql
+│   └── overlays/
+│       └── homelab/             # what Argo CD deploys
+│           ├── kustomization.yaml  # namespace, image tag, ../../base
+│           ├── namespace.yaml
+│           ├── configmap.yaml   # cluster-specific settings (env vars)
+│           └── ingress.yaml     # nginx, HTTP only (no cert-manager in the cluster)
 ├── argocd/
-│   └── application.yaml    # Argo CD Application, NOT in kustomization.yaml
-├── bootstrap/              # one-time admin setup, NOT synced by Argo CD
+│   └── application.yaml         # Argo CD Application → deploy/k8s/overlays/homelab
+├── bootstrap/                   # one-time admin setup, NOT synced by Argo CD
 │   ├── README.md
 │   └── deployer-rbac.yaml
 └── scripts/
-    └── create-secrets.sh   # ghcr-pull-secret, quartz-postgres, planthor-backend-secrets
+    └── create-secrets.sh        # ghcr-pull-secret, quartz-postgres, planthor-backend-secrets
 ```
 
-`kustomization.yaml` exists only so Argo CD can override the image tag
-(`argocd app set --kustomize-image`). The manifests themselves are plain YAML.
+Manifests are plain YAML; kustomize only stitches base + overlay and lets Argo CD
+override the image tag (`argocd app set --kustomize-image`). A new environment
+(e.g. staging) is a new folder under `k8s/overlays/`.
+
+## Local development (Docker Compose)
+
+```bash
+docker compose -f deploy/docker-compose/compose.yaml up -d
+# or, with Keycloak secrets templated from Azure Key Vault:
+./start-infra.sh
+```
+
+Details: [`docker-compose/README.md`](docker-compose/README.md).
 
 ## First-time setup
 
 Follow [`bootstrap/README.md`](bootstrap/README.md). In short:
 
-1. `kubectl apply -f k8s/bootstrap/deployer-rbac.yaml`: creates the namespace and a
-   `planthor-deployer` ServiceAccount that can only manage the two app secrets.
+1. `kubectl apply -f deploy/bootstrap/deployer-rbac.yaml`: creates the namespace and a
+   `planthor-deployer` ServiceAccount that can only manage the app secrets.
 2. Create the Argo CD CI account `planthor-ci` and generate its API token.
 3. Create the MinIO bucket, public-read on `avatars/`, and a scoped MinIO user.
 4. Add the GitHub secrets listed there to the `production` environment.
@@ -55,7 +76,7 @@ Follow [`bootstrap/README.md`](bootstrap/README.md). In short:
 
 Settings are passed to the app as environment variables (`Section__Key` form).
 
-**Not secret.** These are in `configmap.yaml`; edit them and push to `main`:
+**Not secret.** These are in `k8s/overlays/homelab/configmap.yaml`; edit them and push to `main`:
 
 | Key | Value |
 |---|---|
@@ -91,9 +112,10 @@ exist and be reachable from the cluster.
 
 ## Quartz PostgreSQL
 
-- Schema `postgres/quartz-schema.sql` is a copy of
-  `infrastructure/quartz/tables_postgres.sql` (kustomize cannot read files
-  outside `k8s/`). Keep both in sync when upgrading Quartz.
+- Schema `k8s/base/postgres/quartz-schema.sql` is a byte-identical copy of
+  `docker-compose/quartz/tables_postgres.sql` (kustomize cannot read files
+  outside its folder). Update both when upgrading Quartz; Pre-deploy fails
+  (`cmp`) if they differ.
 - It runs only on an empty volume. For schema changes on an existing database,
   apply the migration manually:
   `kubectl -n planthor-backend exec -it quartz-postgres-0 -- psql -U quartz -d quartz`
@@ -104,27 +126,27 @@ exist and be reachable from the cluster.
 ## Argo CD Application
 
 `argocd/application.yaml` is the single definition of the app. Pre-deploy runs
-`argocd app create --upsert -f k8s/argocd/application.yaml` on every push to
+`argocd app create --upsert -f deploy/argocd/application.yaml` on every push to
 `main`, which resets the image to `latest`; Deploy then pins the commit SHA.
 Sync is manual (driven by the Deploy workflow). To register it by hand:
 
 ```bash
-kubectl apply -n argocd -f k8s/argocd/application.yaml
+kubectl apply -n argocd -f deploy/argocd/application.yaml
 ```
 
 ## CI/CD flow
 
 ```
-PR / feature branch ──► build-test.yml        build + test only
+PR / feature branch ──► ci-build-test.yml     build + test only
 
-push to main ─────────► pre-deploy.yml
-                          ├─ build-test.yml (reused)
-                          ├─ validate manifests (kustomize + kubeconform)
+push to main ─────────► cd-pre-deploy.yml
+                          ├─ ci-build-test.yml (reused)
+                          ├─ validate manifests (schema cmp + kustomize + kubeconform)
                           ├─ build & push ghcr.io/devops-self-training/planthor-backend:{sha,sha-<short>,main,latest}
                           └─ [homelab-runner] create secrets, argocd app create --upsert
                                    │ success
                                    ▼
-                        deploy.yml   [homelab-runner]
+                        cd-deploy.yml   [homelab-runner]
                           argocd app set --kustomize-image planthor-backend:<sha>
                           argocd app sync --prune
                           argocd app wait --health
@@ -141,7 +163,7 @@ a commit SHA (or `latest`, which also restarts the Deployment).
 
 ```bash
 # Render exactly what Argo CD applies
-kubectl kustomize k8s
+kubectl kustomize deploy/k8s/overlays/homelab
 
 # Status
 argocd app get planthor-backend
@@ -155,7 +177,7 @@ argocd app set planthor-backend --kustomize-image ghcr.io/devops-self-training/p
 argocd app sync planthor-backend && argocd app wait planthor-backend --health
 
 # Recreate secrets locally (needs the env vars listed in the script header)
-NAMESPACE=planthor-backend ./k8s/scripts/create-secrets.sh
+NAMESPACE=planthor-backend ./deploy/scripts/create-secrets.sh
 ```
 
 ## Troubleshooting

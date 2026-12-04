@@ -4,7 +4,6 @@ apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: planthor-backend
-  namespace: planthor-backend
   labels:
     app.kubernetes.io/name: planthor-backend
   annotations:

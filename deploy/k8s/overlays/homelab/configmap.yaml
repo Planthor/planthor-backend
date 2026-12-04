@@ -1,10 +1,9 @@
 # Non-sensitive runtime configuration. Secrets live in `planthor-backend-secrets`
-# (created out-of-band by k8s/scripts/create-secrets.sh, never committed).
+# (created out-of-band by deploy/scripts/create-secrets.sh, never committed).
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: planthor-backend-config
-  namespace: planthor-backend
   labels:
     app.kubernetes.io/name: planthor-backend
 data:

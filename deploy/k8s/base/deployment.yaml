@@ -2,7 +2,6 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: planthor-backend
-  namespace: planthor-backend
   labels:
     app.kubernetes.io/name: planthor-backend
     app.kubernetes.io/component: api

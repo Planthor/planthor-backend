@@ -4,7 +4,6 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: quartz-postgres
-  namespace: planthor-backend
   annotations:
     argocd.argoproj.io/sync-wave: "-1"
 spec:

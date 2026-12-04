@@ -3,7 +3,7 @@
 #   ghcr-pull-secret          image pull secret for GHCR
 #   quartz-postgres           password of the in-cluster Quartz PostgreSQL
 #   planthor-backend-secrets  app settings (env vars)
-# The namespace must already exist (k8s/bootstrap/deployer-rbac.yaml).
+# The namespace must already exist (deploy/bootstrap/deployer-rbac.yaml).
 # Secrets are intentionally NOT tracked by Argo CD / git.
 #
 # Required env:
@@ -42,7 +42,7 @@ if (( ${#missing[@]} )); then
   exit 1
 fi
 
-# Default Quartz connection string -> in-cluster PostgreSQL (k8s/postgres/).
+# Default Quartz connection string -> in-cluster PostgreSQL (deploy/k8s/base/postgres/).
 : "${ConnectionStrings__Quartz:=Host=quartz-postgres;Port=5432;Database=quartz;Username=quartz;Password=${QUARTZ_DB_PASSWORD}}"
 
 kubectl create secret docker-registry ghcr-pull-secret \
