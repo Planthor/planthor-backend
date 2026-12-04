@@ -54,7 +54,8 @@ jobs:
           curl -sSfLk -o "$bin/argocd" "https://${ARGOCD_SERVER}/download/argocd-linux-amd64"
           chmod +x "$bin/argocd"
           echo "$bin" >> "$GITHUB_PATH"
-          argocd version
+          # GITHUB_PATH only applies to later steps; call by full path here.
+          "$bin/argocd" version
 
       - name: Set image
         env:
