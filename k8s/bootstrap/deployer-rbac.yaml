@@ -1,0 +1,59 @@
+# One-time bootstrap, applied by a cluster admin (NOT managed by Argo CD):
+#   kubectl apply -f k8s/bootstrap/deployer-rbac.yaml
+#
+# Gives the Pre-deploy workflow (running on the ARC `homelab-runner` scale set)
+# a token that can ONLY manage the two secrets in the planthor-backend namespace.
+# The shared ARC runner ServiceAccount is deliberately left without permissions,
+# so other repos in the org using homelab-runner cannot read these secrets.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: planthor-backend
+  labels:
+    app.kubernetes.io/part-of: planthor
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: planthor-deployer
+  namespace: planthor-backend
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: planthor-deployer
+  namespace: planthor-backend
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["ghcr-pull-secret", "planthor-backend-secrets"]
+    verbs: ["get", "patch", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: planthor-deployer
+  namespace: planthor-backend
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: planthor-deployer
+subjects:
+  - kind: ServiceAccount
+    name: planthor-deployer
+    namespace: planthor-backend
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: planthor-deployer-token
+  namespace: planthor-backend
+  annotations:
+    kubernetes.io/service-account.name: planthor-deployer
+type: kubernetes.io/service-account-token

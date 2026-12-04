@@ -1,0 +1,57 @@
+name: Build and test
+
+# Build + test only: no image push, no cluster access. Runs on PRs and feature
+# branches, and is reused by Pre-deploy (workflow_call) on main.
+
+on:
+  pull_request:
+    branches: ["main"]
+  push:
+    branches-ignore: ["main"]
+  workflow_dispatch:
+  workflow_call:
+
+concurrency:
+  group: build-test-${{ github.workflow_ref }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-test:
+    name: Build and test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.x
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-dotnet-${{ hashFiles('**/*.csproj', 'Directory.Packages.props') }}
+          restore-keys: ${{ runner.os }}-dotnet-
+
+      - name: Restore
+        run: dotnet restore
+
+      - name: Build
+        run: dotnet build --no-restore -c Release
+
+      # Api.Tests use Testcontainers (MongoDB) -> needs Docker, available on ubuntu-latest.
+      - name: Test
+        run: >-
+          dotnet test --no-build -c Release
+          --logger "trx;LogFilePrefix=results"
+          --results-directory ./test-results
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: ./test-results/*.trx
+          if-no-files-found: ignore

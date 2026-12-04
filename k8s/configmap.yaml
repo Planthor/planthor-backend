@@ -1,0 +1,35 @@
+# Non-sensitive runtime configuration. Secrets live in `planthor-backend-secrets`
+# (created out-of-band by k8s/scripts/create-secrets.sh, never committed).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: planthor-backend-config
+  namespace: planthor-backend
+  labels:
+    app.kubernetes.io/name: planthor-backend
+data:
+  ASPNETCORE_ENVIRONMENT: "Production"
+  ASPNETCORE_HTTP_PORTS: "8080"
+  ASPNETCORE_FORWARDEDHEADERS_ENABLED: "true"
+  AllowedHosts: "*"
+
+  Authentication__Keycloak__Authority: "https://auth.planthor.space/realms/planthor"
+  Authentication__Keycloak__Audience: "planthor-backend"
+  Authentication__Keycloak__ClientId: "planthor-backend"
+  Authentication__Keycloak__RequireHttpsMetadata: "true"
+
+  # Avatars in the in-cluster MinIO (S3-compatible). Uploads go through the
+  # in-cluster service; URLs handed to clients use the public ingress host.
+  Storage__Provider: "S3"
+  Storage__S3__ServiceUrl: "http://minio.minio.svc.cluster.local:9000"
+  Storage__S3__PublicBaseUrl: "http://s3.honle.fun"
+  Storage__S3__BucketName: "planthor-avatars"
+  Storage__S3__Region: "us-east-1"
+  Storage__S3__ForcePathStyle: "true"
+
+  Strava__RedirectUri: "https://planthor-api.honle.fun/v1/strava/callback"
+  Strava__FrontendSuccessUrl: "planthor://callback?status=success"
+  Strava__FrontendErrorUrl: "planthor://callback"
+  Strava__Scopes: "activity:read_all,profile:read_all"
+  Strava__BaseUrl: "https://www.strava.com"
+  Strava__AutomaticSyncEnabled: "true"

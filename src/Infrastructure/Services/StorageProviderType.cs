@@ -12,5 +12,9 @@ public enum StorageProviderType
     /// <summary>
     /// Google Cloud storage provider.
     /// </summary>
-    Google
+    Google,
+    /// <summary>
+    /// S3-compatible storage provider (MinIO, AWS S3, ...).
+    /// </summary>
+    S3
 }

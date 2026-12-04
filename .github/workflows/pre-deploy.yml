@@ -1,0 +1,146 @@
+name: Pre-deploy
+
+# Main-only. Build/test (reuses build-test.yml), publish the image to GHCR, validate manifests, then prepare the
+# cluster (namespace + pull secret + app secret) and upsert the Argo CD app.
+# On success for `main`, the Deploy workflow is triggered via workflow_run.
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+concurrency:
+  group: pre-deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  IMAGE_NAME: ghcr.io/planthor/webapi
+  APP_NAME: planthor-backend
+  APP_NAMESPACE: planthor-backend
+  MANIFEST_PATH: k8s
+
+jobs:
+  test:
+    name: Build and test
+    uses: ./.github/workflows/build-test.yml
+    permissions:
+      contents: read
+
+  validate-manifests:
+    name: Validate k8s manifests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Render and validate
+        run: |
+          kubectl kustomize "$MANIFEST_PATH" > rendered.yaml
+          curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz \
+            | tar xz kubeconform
+          ./kubeconform -strict -summary rendered.yaml
+
+  build-image:
+    name: Build and push image
+    runs-on: ubuntu-latest
+    needs: [test]
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ secrets.GHCR_USERNAME || github.actor }}
+          password: ${{ secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: |
+            ${{ env.IMAGE_NAME }}:${{ github.sha }}
+            ${{ env.IMAGE_NAME }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  prepare-cluster:
+    name: Prepare cluster and Argo CD app
+    # ARC scale set inside the Proxmox/Talos cluster: reaches the API server and
+    # argocd-server over cluster DNS, nothing exposed to the internet.
+    runs-on: homelab-runner
+    needs: [build-image, validate-manifests]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    environment: production
+    permissions:
+      contents: read
+    env:
+      ARGOCD_SERVER: ${{ vars.ARGOCD_SERVER || 'argocd-server.argocd.svc.cluster.local' }}
+      ARGOCD_AUTH_TOKEN: ${{ secrets.ARGOCD_AUTH_TOKEN }}
+      # argocd-server serves a self-signed cert in-cluster; traffic never leaves the cluster.
+      ARGOCD_OPTS: --grpc-web --insecure
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install kubectl and Argo CD CLI
+        run: |
+          bin="$RUNNER_TEMP/bin"; mkdir -p "$bin"
+          kver="$(curl -sSfL https://dl.k8s.io/release/stable.txt)"
+          curl -sSfL -o "$bin/kubectl" "https://dl.k8s.io/release/${kver}/bin/linux/amd64/kubectl"
+          # CLI served by our own Argo CD -> always matches the server version.
+          curl -sSfLk -o "$bin/argocd" "https://${ARGOCD_SERVER}/download/argocd-linux-amd64"
+          chmod +x "$bin/kubectl" "$bin/argocd"
+          echo "$bin" >> "$GITHUB_PATH"
+
+      - name: Configure kubeconfig (planthor-deployer, namespace-scoped)
+        env:
+          KUBE_TOKEN: ${{ secrets.KUBE_TOKEN }}
+          KUBE_CA: ${{ secrets.KUBE_CA }}
+        run: |
+          umask 077
+          printf '%s' "$KUBE_CA" | base64 -d > "$RUNNER_TEMP/ca.crt"
+          export KUBECONFIG="$RUNNER_TEMP/kubeconfig"
+          echo "KUBECONFIG=$KUBECONFIG" >> "$GITHUB_ENV"
+          kubectl config set-cluster talos --server=https://kubernetes.default.svc --certificate-authority="$RUNNER_TEMP/ca.crt" --embed-certs
+          kubectl config set-credentials planthor-deployer --token="$KUBE_TOKEN"
+          kubectl config set-context deploy --cluster=talos --user=planthor-deployer --namespace="$APP_NAMESPACE"
+          kubectl config use-context deploy
+          rm -f "$RUNNER_TEMP/ca.crt"
+
+      - name: Create GHCR pull secret and app secret
+        env:
+          NAMESPACE: ${{ env.APP_NAMESPACE }}
+          GHCR_USERNAME: ${{ secrets.GHCR_PULL_USERNAME }}
+          GHCR_TOKEN: ${{ secrets.GHCR_PULL_TOKEN }}
+          ConnectionStrings__PlanthorDbContext: ${{ secrets.MONGODB_CONNECTION_STRING }}
+          ConnectionStrings__Quartz: ${{ secrets.QUARTZ_CONNECTION_STRING }}
+          MediatR__LicenseKey: ${{ secrets.MEDIATR_LICENSE_KEY }}
+          Authentication__Keycloak__ClientSecret: ${{ secrets.KEYCLOAK_CLIENT_SECRET }}
+          Storage__S3__AccessKey: ${{ secrets.MINIO_ACCESS_KEY }}
+          Storage__S3__SecretKey: ${{ secrets.MINIO_SECRET_KEY }}
+          Strava__ClientId: ${{ secrets.STRAVA_CLIENT_ID }}
+          Strava__ClientSecret: ${{ secrets.STRAVA_CLIENT_SECRET }}
+          Strava__WebhookVerifyToken: ${{ secrets.STRAVA_WEBHOOK_VERIFY_TOKEN }}
+          Strava__StateEncryptionKey: ${{ secrets.STRAVA_STATE_ENCRYPTION_KEY }}
+        run: ./k8s/scripts/create-secrets.sh
+
+      - name: Upsert Argo CD application
+        run: |
+          argocd app create "$APP_NAME" \
+            --upsert \
+            --project default \
+            --repo "${{ github.server_url }}/${{ github.repository }}.git" \
+            --revision main \
+            --path "$MANIFEST_PATH" \
+            --dest-server https://kubernetes.default.svc \
+            --dest-namespace "$APP_NAMESPACE" \
+            --sync-option ServerSideApply=true
+          argocd app get "$APP_NAME" --refresh

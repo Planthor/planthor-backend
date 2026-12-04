@@ -216,6 +216,11 @@ The application is designed to be cloud-native and can be fully configured via e
 | `Authentication__Keycloak__RequireHttpsMetadata` | Require HTTPS for metadata | `true` (prod), `false` (dev) |
 | `Storage__Provider` | Avatar storage provider | `Google` (Cloud Run), `Azure` (local default) |
 | `Storage__Gcs__BucketName` | Google Cloud Storage avatar bucket | `planthor-prod-avatars` |
+| `Storage__S3__ServiceUrl` | S3-compatible API endpoint (when `Storage__Provider=S3`) | `http://minio.minio.svc.cluster.local:9000` |
+| `Storage__S3__PublicBaseUrl` | Public base URL used in returned avatar links (defaults to `ServiceUrl`) | `http://s3.honle.fun` |
+| `Storage__S3__BucketName` | S3 avatar bucket | `planthor-avatars` |
+| `Storage__S3__AccessKey` / `Storage__S3__SecretKey` | S3 credentials | — |
+| `Storage__S3__Region` / `Storage__S3__ForcePathStyle` | Signing region / path-style addressing | `us-east-1` / `true` |
 | `Strava__ClientId` | Strava application client ID | `123456` |
 | `Strava__ClientSecret` | Strava application client secret | Secret Manager reference |
 | `Strava__RedirectUri` | Strava OAuth callback URL | `https://api.example.com/v1/strava/callback` |

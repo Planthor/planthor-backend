@@ -115,6 +115,10 @@ public static class ServiceCollectionExtension
             case StorageProviderType.Azure:
                 services.AddScoped<IAvatarStorageService, AzureBlobAvatarStorageService>();
                 break;
+            case StorageProviderType.S3:
+                services.AddSingleton(_ => S3ClientFactory.Create(configuration));
+                services.AddScoped<IAvatarStorageService, S3AvatarStorageService>();
+                break;
             default:
                 throw new InvalidOperationException($"No IAvatarStorageService registered for provider '{provider}'.");
         }

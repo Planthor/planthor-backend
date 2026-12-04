@@ -1,0 +1,85 @@
+name: Deploy
+
+# Rolls out an image tag through Argo CD. Runs automatically after a successful
+# Pre-deploy on main, or manually with a chosen tag.
+
+on:
+  workflow_run:
+    workflows: ["Pre-deploy"]
+    types: [completed]
+    branches: ["main"]
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Image tag in ghcr.io/planthor/webapi (commit SHA or latest)"
+        required: true
+        default: latest
+        type: string
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  IMAGE_NAME: ghcr.io/planthor/webapi
+  APP_NAME: planthor-backend
+  ARGOCD_SERVER: ${{ vars.ARGOCD_SERVER || 'argocd-server.argocd.svc.cluster.local' }}
+  ARGOCD_AUTH_TOKEN: ${{ secrets.ARGOCD_AUTH_TOKEN }}
+  # In-cluster argocd-server uses a self-signed cert; traffic stays inside the cluster.
+  ARGOCD_OPTS: --grpc-web --insecure
+
+jobs:
+  deploy:
+    name: Sync Argo CD application
+    # ARC scale set inside the Proxmox/Talos cluster (reaches argocd-server via cluster DNS).
+    runs-on: homelab-runner
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
+    environment: production
+    permissions:
+      contents: read
+    steps:
+      - name: Resolve image tag
+        id: tag
+        env:
+          INPUT_TAG: ${{ inputs.image_tag }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: echo "tag=${INPUT_TAG:-$RUN_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Install Argo CD CLI (matches server version)
+        run: |
+          bin="$RUNNER_TEMP/bin"; mkdir -p "$bin"
+          curl -sSfLk -o "$bin/argocd" "https://${ARGOCD_SERVER}/download/argocd-linux-amd64"
+          chmod +x "$bin/argocd"
+          echo "$bin" >> "$GITHUB_PATH"
+          argocd version
+
+      - name: Set image
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: argocd app set "$APP_NAME" --kustomize-image "${IMAGE_NAME}:${TAG}"
+
+      - name: Sync
+        run: argocd app sync "$APP_NAME" --prune --timeout 300
+
+      - name: Restart when deploying a mutable tag
+        if: steps.tag.outputs.tag == 'latest'
+        run: |
+          argocd app actions run "$APP_NAME" restart \
+            --kind Deployment --resource-name "$APP_NAME"
+
+      - name: Wait for healthy
+        run: argocd app wait "$APP_NAME" --sync --health --timeout 600
+
+      - name: Summary
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          {
+            echo "### Deployed \`${IMAGE_NAME}:${TAG}\`"
+            echo '```'
+            argocd app get "$APP_NAME"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
