@@ -67,7 +67,7 @@ real secrets. Gitleaks config is in `.gitleaks.toml`.
 Configuration keys use `Section:Key` in JSON and `Section__Key` as env vars.
 When adding a setting, update `appsettings.json`, `.env.example`, the README
 config table, and `deploy/k8s/overlays/homelab/configmap.yaml` (or
-`deploy/scripts/create-secrets.sh` +
+`deploy/k8s/scripts/create-secrets.sh` +
 the workflow env if it is secret).
 
 ## Deployment (do not break)
@@ -82,10 +82,11 @@ under `deploy/`; see [`deploy/README.md`](deploy/README.md).
 - `deploy/k8s/base/postgres/`: in-cluster Quartz PostgreSQL (StatefulSet,
   sync-wave -1). `quartz-schema.sql` must stay byte-identical to
   `deploy/docker-compose/quartz/tables_postgres.sql` (CI checks with `cmp`).
-- `deploy/argocd/application.yaml`: the Argo CD Application (applied by Pre-deploy
-  with `argocd app create --upsert -f`), **not** part of any kustomization.
-- `deploy/bootstrap/`: one-time admin setup, **not** synced by Argo CD.
-- Secrets are never in git; they are created by `deploy/scripts/create-secrets.sh`.
+- `deploy/k8s/argocd/application.yaml`: the Argo CD Application (applied by
+  Pre-deploy with `argocd app create --upsert -f`), **not** part of any kustomization.
+- `deploy/k8s/bootstrap/`: one-time admin setup, **not** synced by Argo CD.
+- Secrets are never in git; they are created by
+  `deploy/k8s/scripts/create-secrets.sh`.
 - Image: private `ghcr.io/devops-self-training/planthor-backend`, pulled via `ghcr-pull-secret`.
 - Pods run under Pod Security `restricted`: keep non-root, read-only root FS,
   dropped capabilities, seccomp `RuntimeDefault`.
@@ -107,6 +108,6 @@ build/test jobs run on `ubuntu-latest` (ARC runners have no Docker daemon).
 - Keep changes scoped to the request; no drive-by refactors.
 - Add or update tests with behavior changes; run the affected test project.
 - Do not commit, push, or apply anything to the cluster unless asked.
-- Do not edit `deploy/bootstrap/` or Argo CD / cluster settings without explicit
-  approval: they affect the shared homelab cluster.
+- Do not edit `deploy/k8s/bootstrap/` or Argo CD / cluster settings without
+  explicit approval: they affect the shared homelab cluster.
 - Commit messages: Conventional Commits (`feat:`, `fix:`, `chore:`, ...).

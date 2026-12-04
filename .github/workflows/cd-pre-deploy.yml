@@ -157,10 +157,10 @@ jobs:
           Strava__ClientSecret: ${{ secrets.STRAVA_CLIENT_SECRET }}
           Strava__WebhookVerifyToken: ${{ secrets.STRAVA_WEBHOOK_VERIFY_TOKEN }}
           Strava__StateEncryptionKey: ${{ secrets.STRAVA_STATE_ENCRYPTION_KEY }}
-        run: ./deploy/scripts/create-secrets.sh
+        run: ./deploy/k8s/scripts/create-secrets.sh
 
       - name: Upsert Argo CD application
         run: |
-          # Single source of truth for the Application spec: deploy/argocd/application.yaml
-          argocd app create --upsert -f deploy/argocd/application.yaml
+          # Single source of truth for the Application spec: deploy/k8s/argocd/application.yaml
+          argocd app create --upsert -f deploy/k8s/argocd/application.yaml
           argocd app get "$APP_NAME" --refresh

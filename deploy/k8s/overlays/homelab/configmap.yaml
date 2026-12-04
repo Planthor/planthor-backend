@@ -1,5 +1,5 @@
 # Non-sensitive runtime configuration. Secrets live in `planthor-backend-secrets`
-# (created out-of-band by deploy/scripts/create-secrets.sh, never committed).
+# (created out-of-band by deploy/k8s/scripts/create-secrets.sh, never committed).
 apiVersion: v1
 kind: ConfigMap
 metadata:

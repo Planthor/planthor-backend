@@ -1,9 +1,9 @@
 # Argo CD Application for planthor-backend. NOT part of kustomization.yaml.
 #
 # Applied by the Pre-deploy workflow:
-#   argocd app create --upsert -f deploy/argocd/application.yaml
+#   argocd app create --upsert -f deploy/k8s/argocd/application.yaml
 # or once by hand:
-#   kubectl apply -n argocd -f deploy/argocd/application.yaml
+#   kubectl apply -n argocd -f deploy/k8s/argocd/application.yaml
 #
 # Sync is manual on purpose: cd-deploy.yml sets the image tag and runs the sync.
 # No resources-finalizer: deleting the Application leaves workloads and the

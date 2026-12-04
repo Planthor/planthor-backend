@@ -33,20 +33,24 @@ deploy/
 │   │       ├── service.yaml     # quartz-postgres:5432
 │   │       ├── networkpolicy.yaml
 │   │       └── quartz-schema.sql  # byte-identical copy of docker-compose/quartz/tables_postgres.sql
-│   └── overlays/
-│       └── homelab/             # what Argo CD deploys
-│           ├── kustomization.yaml  # namespace, image tag, ../../base
-│           ├── namespace.yaml
-│           ├── configmap.yaml   # cluster-specific settings (env vars)
-│           └── ingress.yaml     # nginx, HTTP only (no cert-manager in the cluster)
-├── argocd/
-│   └── application.yaml         # Argo CD Application → deploy/k8s/overlays/homelab
-├── bootstrap/                   # one-time admin setup, NOT synced by Argo CD
-│   ├── README.md
-│   └── deployer-rbac.yaml
-└── scripts/
-    └── create-secrets.sh        # ghcr-pull-secret, quartz-postgres, planthor-backend-secrets
+│   ├── overlays/
+│   │   └── homelab/             # what Argo CD deploys
+│   │       ├── kustomization.yaml  # namespace, image tag, ../../base
+│   │       ├── namespace.yaml
+│   │       ├── configmap.yaml   # cluster-specific settings (env vars)
+│   │       └── ingress.yaml     # nginx, HTTP only (no cert-manager in the cluster)
+│   ├── argocd/
+│   │   └── application.yaml     # Argo CD Application → deploy/k8s/overlays/homelab
+│   ├── bootstrap/               # one-time admin setup, NOT synced by Argo CD
+│   │   ├── README.md
+│   │   └── deployer-rbac.yaml
+│   └── scripts/
+│       └── create-secrets.sh    # ghcr-pull-secret, quartz-postgres, planthor-backend-secrets
 ```
+
+Only `k8s/overlays/homelab` (and the `base` it includes) is synced by Argo CD;
+`k8s/argocd`, `k8s/bootstrap` and `k8s/scripts` sit next to it but are applied
+or run by hand / by CI.
 
 Manifests are plain YAML; kustomize only stitches base + overlay and lets Argo CD
 override the image tag (`argocd app set --kustomize-image`). A new environment
@@ -64,9 +68,9 @@ Details: [`docker-compose/README.md`](docker-compose/README.md).
 
 ## First-time setup
 
-Follow [`bootstrap/README.md`](bootstrap/README.md). In short:
+Follow [`k8s/bootstrap/README.md`](k8s/bootstrap/README.md). In short:
 
-1. `kubectl apply -f deploy/bootstrap/deployer-rbac.yaml`: creates the namespace and a
+1. `kubectl apply -f deploy/k8s/bootstrap/deployer-rbac.yaml`: creates the namespace and a
    `planthor-deployer` ServiceAccount that can only manage the app secrets.
 2. Create the Argo CD CI account `planthor-ci` and generate its API token.
 3. Create the MinIO bucket, public-read on `avatars/`, and a scoped MinIO user.
@@ -89,7 +93,7 @@ Settings are passed to the app as environment variables (`Section__Key` form).
 | `Strava__RedirectUri` | `https://planthor-api.honle.fun/v1/strava/callback` |
 
 **Secret.** These go in the `planthor-backend-secrets` Secret, which is never committed. It is
-created by `scripts/create-secrets.sh` from GitHub secrets:
+created by `k8s/scripts/create-secrets.sh` from GitHub secrets:
 
 | Env var in pod | GitHub secret |
 |---|---|
@@ -125,13 +129,13 @@ exist and be reachable from the cluster.
 
 ## Argo CD Application
 
-`argocd/application.yaml` is the single definition of the app. Pre-deploy runs
-`argocd app create --upsert -f deploy/argocd/application.yaml` on every push to
+`k8s/argocd/application.yaml` is the single definition of the app. Pre-deploy runs
+`argocd app create --upsert -f deploy/k8s/argocd/application.yaml` on every push to
 `main`, which resets the image to `latest`; Deploy then pins the commit SHA.
 Sync is manual (driven by the Deploy workflow). To register it by hand:
 
 ```bash
-kubectl apply -n argocd -f deploy/argocd/application.yaml
+kubectl apply -n argocd -f deploy/k8s/argocd/application.yaml
 ```
 
 ## CI/CD flow
@@ -177,7 +181,7 @@ argocd app set planthor-backend --kustomize-image ghcr.io/devops-self-training/p
 argocd app sync planthor-backend && argocd app wait planthor-backend --health
 
 # Recreate secrets locally (needs the env vars listed in the script header)
-NAMESPACE=planthor-backend ./deploy/scripts/create-secrets.sh
+NAMESPACE=planthor-backend ./deploy/k8s/scripts/create-secrets.sh
 ```
 
 ## Troubleshooting

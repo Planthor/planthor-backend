@@ -6,7 +6,7 @@ scale set `homelab-runner` in `arc-runners`.
 ## 1. Namespace + deployer ServiceAccount
 
 ```bash
-kubectl apply -f deploy/bootstrap/deployer-rbac.yaml
+kubectl apply -f deploy/k8s/bootstrap/deployer-rbac.yaml
 
 # GitHub secrets for the Pre-deploy workflow
 kubectl -n planthor-backend get secret planthor-deployer-token -o jsonpath='{.data.token}' | base64 -d   # -> KUBE_TOKEN

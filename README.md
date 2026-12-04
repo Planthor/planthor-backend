@@ -91,10 +91,12 @@ tests/
 
 deploy/                     # all DevOps files — see deploy/README.md
 ├── docker-compose/         # local infra: compose.yaml, keycloak/realms, quartz schema
-├── k8s/                    # Kubernetes manifests (base + overlays/homelab)
-├── argocd/                 # Argo CD Application
-├── bootstrap/              # one-time cluster admin setup
-└── scripts/                # create-secrets.sh
+└── k8s/
+    ├── base/               # raw Kubernetes manifests (+ Quartz PostgreSQL)
+    ├── overlays/homelab/   # what Argo CD deploys
+    ├── argocd/             # Argo CD Application
+    ├── bootstrap/          # one-time cluster admin setup
+    └── scripts/            # create-secrets.sh
 ```
 
 ---

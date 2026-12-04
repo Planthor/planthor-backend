@@ -1,7 +1,7 @@
 # Dedicated PostgreSQL for the Quartz.NET persistent job store.
 # Single replica on Longhorn; the Quartz schema is applied from the
 # `quartz-postgres-initdb` ConfigMap on first start (empty volume only).
-# Password comes from Secret `quartz-postgres` (deploy/scripts/create-secrets.sh).
+# Password comes from Secret `quartz-postgres` (deploy/k8s/scripts/create-secrets.sh).
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:

@@ -3,7 +3,7 @@
 #   ghcr-pull-secret          image pull secret for GHCR
 #   quartz-postgres           password of the in-cluster Quartz PostgreSQL
 #   planthor-backend-secrets  app settings (env vars)
-# The namespace must already exist (deploy/bootstrap/deployer-rbac.yaml).
+# The namespace must already exist (deploy/k8s/bootstrap/deployer-rbac.yaml).
 # Secrets are intentionally NOT tracked by Argo CD / git.
 #
 # Required env:
