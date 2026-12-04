@@ -8,7 +8,9 @@ metadata:
     app.kubernetes.io/name: planthor-backend
 data:
   ASPNETCORE_ENVIRONMENT: "Production"
-  ASPNETCORE_HTTP_PORTS: "8080"
+  # 9464 serves only Prometheus /metrics (not routed by the Ingress).
+  ASPNETCORE_HTTP_PORTS: "8080;9464"
+  Telemetry__MetricsPort: "9464"
   ASPNETCORE_FORWARDEDHEADERS_ENABLED: "true"
   AllowedHosts: "*"
 

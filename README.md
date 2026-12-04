@@ -235,6 +235,9 @@ The application is designed to be cloud-native and can be fully configured via e
 | `Strava__Scopes` | Strava OAuth scopes | `activity:read_all,profile:read_all` |
 | `ASPNETCORE_ENVIRONMENT` | Application Environment | `Production`, `Development` |
 | `ASPNETCORE_URLS` | Binding URLs | `http://+:8080` |
+| `Telemetry__MetricsPort` | Only local port serving Prometheus `/metrics` (`0` = any port) | `9464` (homelab, with `ASPNETCORE_HTTP_PORTS=8080;9464`) |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP collector; enables trace + OTLP metric export when set | `http://otel-collector:4317` |
+| `OTEL_SERVICE_NAME` | Telemetry `service.name` (default `planthor-backend`) | `planthor-backend` |
 
 ---
 
