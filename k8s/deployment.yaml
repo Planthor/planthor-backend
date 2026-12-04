@@ -36,7 +36,7 @@ spec:
       terminationGracePeriodSeconds: 45 # Quartz WaitForJobsToComplete
       containers:
         - name: api
-          image: ghcr.io/planthor/webapi:latest
+          image: ghcr.io/devops-self-training/planthor-backend:latest
           imagePullPolicy: Always
           ports:
             - name: http

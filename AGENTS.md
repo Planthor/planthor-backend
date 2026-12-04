@@ -78,7 +78,7 @@ Target: Talos Kubernetes on Proxmox, deployed by Argo CD. See
   only lists resources and the image so Argo CD can override the tag.
 - `k8s/bootstrap/`: one-time admin setup, **not** synced by Argo CD.
 - Secrets are never in git; they are created by `k8s/scripts/create-secrets.sh`.
-- Image: private `ghcr.io/planthor/webapi`, pulled via `ghcr-pull-secret`.
+- Image: private `ghcr.io/devops-self-training/planthor-backend`, pulled via `ghcr-pull-secret`.
 - Pods run under Pod Security `restricted`: keep non-root, read-only root FS,
   dropped capabilities, seccomp `RuntimeDefault`.
 - Health endpoint is `/v1/healthz` (port 8080).

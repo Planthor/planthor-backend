@@ -438,7 +438,7 @@ The deployment service account needs permission to deploy Cloud Run revisions (`
 
 #### Container image publishing
 
-Pushes to `main` and version tags publish the backend image to Artifact Registry, Docker Hub (`planthordev/planthor-backend`), and GitHub Container Registry (`ghcr.io/planthor/webapi`). Configure the `DOCKERHUB_TOKEN` repository secret with a Docker Hub access token that can push to `planthordev/planthor-backend`. Publishing to GHCR uses the workflow's `GITHUB_TOKEN` and requires the `packages: write` permission already configured in the workflow.
+Pushes to `main` run the **Pre-deploy** workflow, which publishes the backend image to GitHub Container Registry (`ghcr.io/devops-self-training/planthor-backend`, tags `<commit-sha>` and `latest`) using the workflow `GITHUB_TOKEN` (`packages: write`). The image is then rolled out to Kubernetes by Argo CD — see [`k8s/README.md`](k8s/README.md).
 
 #### Strava
 

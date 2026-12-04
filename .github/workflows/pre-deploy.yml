@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  IMAGE_NAME: ghcr.io/planthor/webapi
+  IMAGE_NAME: ghcr.io/devops-self-training/planthor-backend
   APP_NAME: planthor-backend
   APP_NAMESPACE: planthor-backend
   MANIFEST_PATH: k8s
@@ -58,17 +58,38 @@ jobs:
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
-          username: ${{ secrets.GHCR_USERNAME || github.actor }}
-          password: ${{ secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
+          username: ${{ github.actor }}
+          # Package lives under this repo's org, so the job token can push it.
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-      - uses: docker/build-push-action@v6
+      # Tags + OCI labels. org.opencontainers.image.source (set automatically)
+      # links the GHCR package to this repo so the job token can push to it.
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE_NAME }}
+          tags: |
+            # Full commit SHA: what deploy.yml rolls out (workflow_run.head_sha)
+            type=sha,format=long,prefix=
+            # Short SHA for humans
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=ref,event=branch
+          labels: |
+            org.opencontainers.image.title=planthor-backend
+            org.opencontainers.image.description=Planthor Web API
+            org.opencontainers.image.vendor=devops-self-training
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
         with:
           context: .
           file: ./Dockerfile
           push: ${{ github.event_name != 'pull_request' }}
-          tags: |
-            ${{ env.IMAGE_NAME }}:${{ github.sha }}
-            ${{ env.IMAGE_NAME }}:latest
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          annotations: ${{ steps.meta.outputs.annotations }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 

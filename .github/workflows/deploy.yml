@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       image_tag:
-        description: "Image tag in ghcr.io/planthor/webapi (commit SHA or latest)"
+        description: "Image tag in ghcr.io/devops-self-training/planthor-backend (commit SHA or latest)"
         required: true
         default: latest
         type: string
@@ -21,7 +21,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  IMAGE_NAME: ghcr.io/planthor/webapi
+  IMAGE_NAME: ghcr.io/devops-self-training/planthor-backend
   APP_NAME: planthor-backend
   ARGOCD_SERVER: ${{ vars.ARGOCD_SERVER || 'argocd-server.argocd.svc.cluster.local' }}
   ARGOCD_AUTH_TOKEN: ${{ secrets.ARGOCD_AUTH_TOKEN }}

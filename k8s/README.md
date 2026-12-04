@@ -6,7 +6,7 @@ cluster (Talos on Proxmox), deployed by Argo CD from this folder.
 | | |
 |---|---|
 | Namespace | `planthor-backend` (Pod Security: `restricted`) |
-| Image | `ghcr.io/planthor/webapi` (private, pulled with `ghcr-pull-secret`) |
+| Image | `ghcr.io/devops-self-training/planthor-backend` (private, pulled with `ghcr-pull-secret`) |
 | Ingress | `planthor-api.honle.fun` → ingress-nginx (MetalLB `192.168.1.250`) |
 | Argo CD app | `planthor-backend` (project `default`, path `k8s`, revision `main`) |
 | Avatar storage | In-cluster MinIO, bucket `planthor-avatars` |
@@ -85,12 +85,12 @@ PR / feature branch ──► build-test.yml        build + test only
 push to main ─────────► pre-deploy.yml
                           ├─ build-test.yml (reused)
                           ├─ validate manifests (kustomize + kubeconform)
-                          ├─ build & push ghcr.io/planthor/webapi:{sha,latest}
+                          ├─ build & push ghcr.io/devops-self-training/planthor-backend:{sha,sha-<short>,main,latest}
                           └─ [homelab-runner] create secrets, argocd app create --upsert
                                    │ success
                                    ▼
                         deploy.yml   [homelab-runner]
-                          argocd app set --kustomize-image webapi:<sha>
+                          argocd app set --kustomize-image planthor-backend:<sha>
                           argocd app sync --prune
                           argocd app wait --health
 ```
@@ -116,7 +116,7 @@ kubectl -n planthor-backend get pods,svc,ingress
 kubectl -n planthor-backend logs deploy/planthor-backend -f
 
 # Roll out a specific image by hand
-argocd app set planthor-backend --kustomize-image ghcr.io/planthor/webapi:<sha>
+argocd app set planthor-backend --kustomize-image ghcr.io/devops-self-training/planthor-backend:<sha>
 argocd app sync planthor-backend && argocd app wait planthor-backend --health
 
 # Recreate secrets locally (needs the env vars listed in the script header)
@@ -127,7 +127,7 @@ NAMESPACE=planthor-backend ./k8s/scripts/create-secrets.sh
 
 | Symptom | Check |
 |---|---|
-| `ImagePullBackOff` | `ghcr-pull-secret` exists and the PAT has `read:packages` on `planthor/webapi` |
+| `ImagePullBackOff` | `ghcr-pull-secret` exists and the PAT has `read:packages` on `devops-self-training/planthor-backend` |
 | `CreateContainerConfigError` | `planthor-backend-secrets` missing → re-run Pre-deploy or the script |
 | Pod crash: `ConnectionStrings:Quartz is required` | `QUARTZ_CONNECTION_STRING` secret empty |
 | Pod crash: `Storage:S3:... is not configured` | MinIO keys missing, or ConfigMap S3 values wrong |

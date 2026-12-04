@@ -4,7 +4,7 @@
 # Secrets are intentionally NOT tracked by Argo CD / git.
 #
 # Required env:
-#   GHCR_USERNAME, GHCR_TOKEN   PAT with read:packages for ghcr.io/planthor/webapi
+#   GHCR_USERNAME, GHCR_TOKEN   PAT with read:packages for ghcr.io/devops-self-training/planthor-backend
 #   ConnectionStrings__PlanthorDbContext, ConnectionStrings__Quartz,
 #   MediatR__LicenseKey, Authentication__Keycloak__ClientSecret,
 #   Strava__ClientId, Strava__ClientSecret, Strava__WebhookVerifyToken,

@@ -12,5 +12,5 @@ resources:
   - ingress.yaml
   - pdb.yaml
 images:
-  - name: ghcr.io/planthor/webapi
+  - name: ghcr.io/devops-self-training/planthor-backend
     newTag: latest
