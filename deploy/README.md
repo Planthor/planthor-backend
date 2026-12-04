@@ -114,6 +114,42 @@ to rotate it later, run `ALTER USER quartz PASSWORD '...'` in the pod as well.
 MongoDB and Keycloak are **not** deployed by these manifests. They must already
 exist and be reachable from the cluster.
 
+### Creating secrets locally
+
+Pre-deploy creates the secrets on every push to `main`. To create them by hand
+(first install, or before the GitHub secrets exist), put the values in
+`deploy/k8s/scripts/.env`. It is git-ignored; keep it `chmod 600`. The keys are
+the env var names from the script header, not the GitHub secret names:
+
+```bash
+NAMESPACE=planthor-backend
+GHCR_USERNAME=...
+GHCR_TOKEN=...                       # PAT with read:packages
+QUARTZ_DB_PASSWORD=...               # letters/digits; must match the GitHub secret
+ConnectionStrings__PlanthorDbContext=...
+MediatR__LicenseKey=...
+Authentication__Keycloak__ClientSecret=...
+Strava__ClientId=...
+Strava__ClientSecret=...
+Strava__WebhookVerifyToken=...       # openssl rand -hex 24
+Strava__StateEncryptionKey=...       # openssl rand -base64 32
+Storage__S3__AccessKey=...
+Storage__S3__SecretKey=...
+```
+
+Only secrets go here; non-secret settings stay in the ConfigMap. Then, from the
+repo root with a kube context that can write to `planthor-backend`:
+
+```bash
+( set -a; source deploy/k8s/scripts/.env; set +a; ./deploy/k8s/scripts/create-secrets.sh )
+kubectl -n planthor-backend get secrets
+```
+
+The subshell `( ... )` keeps the values out of your interactive shell, and
+`set -a` exports them so the script can see them. Keep the GitHub secrets in
+sync with `.env`: the next Pre-deploy run overwrites the cluster secrets with
+the GitHub values.
+
 ## Quartz PostgreSQL
 
 - Schema `k8s/base/postgres/quartz-schema.sql` is a byte-identical copy of
@@ -180,8 +216,8 @@ kubectl -n planthor-backend logs deploy/planthor-backend -f
 argocd app set planthor-backend --kustomize-image ghcr.io/devops-self-training/planthor-backend:<sha>
 argocd app sync planthor-backend && argocd app wait planthor-backend --health
 
-# Recreate secrets locally (needs the env vars listed in the script header)
-NAMESPACE=planthor-backend ./deploy/k8s/scripts/create-secrets.sh
+# Recreate secrets locally (see "Creating secrets locally")
+( set -a; source deploy/k8s/scripts/.env; set +a; ./deploy/k8s/scripts/create-secrets.sh )
 ```
 
 ## Troubleshooting
