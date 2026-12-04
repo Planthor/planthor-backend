@@ -192,6 +192,12 @@ push to main ─────────► cd-pre-deploy.yml
                           argocd app wait --health
 ```
 
+Pushes that only change `deploy/`, `.github/`, `.agents/` or `*.md` skip the test and
+image build. Pre-deploy still validates manifests, refreshes secrets and upserts the
+app, then hands Deploy the image tag already running (artifact `deploy-tag`), so
+Deploy re-syncs the manifests without a new image. Manual Pre-deploy runs always
+rebuild.
+
 Jobs that touch the cluster run on the ARC scale set `homelab-runner` inside
 the cluster. They reach `argocd-server.argocd.svc.cluster.local` and the API
 server over cluster DNS, so nothing has to be exposed publicly.

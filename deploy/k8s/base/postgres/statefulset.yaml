@@ -13,6 +13,11 @@ metadata:
   annotations:
     # Sync before the API so Quartz finds its database at startup.
     argocd.argoproj.io/sync-wave: "-1"
+    # volumeClaimTemplates is an atomic list; the API server adds apiVersion, kind,
+    # volumeMode and status to it, so a client-side diff stays OutOfSync forever
+    # (and `argocd app wait --sync` never returns). Defaults are spelled out below;
+    # server-side diff also covers `status`.
+    argocd.argoproj.io/compare-options: ServerSideDiff=true
 spec:
   serviceName: quartz-postgres
   replicas: 1
@@ -96,13 +101,18 @@ spec:
         - name: tmp
           emptyDir: {}
   volumeClaimTemplates:
-    - metadata:
+    # apiVersion/kind/volumeMode are API-server defaults; spelled out so the
+    # Argo CD diff matches the live object (see compare-options above).
+    - apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
         name: data
         labels:
           app.kubernetes.io/name: quartz-postgres
       spec:
         accessModes: ["ReadWriteOnce"]
         storageClassName: longhorn
+        volumeMode: Filesystem
         resources:
           requests:
             storage: 5Gi

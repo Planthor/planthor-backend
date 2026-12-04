@@ -40,13 +40,32 @@ jobs:
     environment: production
     permissions:
       contents: read
+      actions: read # download the deploy-tag artifact from the Pre-deploy run
     steps:
+      # Pre-deploy skips the image build for deploy-only pushes, so the commit SHA
+      # may have no image; it publishes the tag to roll out as an artifact.
+      - name: Download tag from Pre-deploy
+        if: github.event_name == 'workflow_run'
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: deploy-tag
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/deploy-tag
+
       - name: Resolve image tag
         id: tag
         env:
           INPUT_TAG: ${{ inputs.image_tag }}
           RUN_SHA: ${{ github.event.workflow_run.head_sha }}
-        run: echo "tag=${INPUT_TAG:-$RUN_SHA}" >> "$GITHUB_OUTPUT"
+        run: |
+          tag="$INPUT_TAG"
+          f="$RUNNER_TEMP/deploy-tag/deploy-tag"
+          if [[ -z "$tag" && -s "$f" ]]; then tag="$(cat "$f")"; fi
+          tag="${tag:-$RUN_SHA}"
+          echo "Deploying tag: $tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
       - name: Install Argo CD CLI (matches server version)
         run: |

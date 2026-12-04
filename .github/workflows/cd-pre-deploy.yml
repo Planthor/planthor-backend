@@ -3,6 +3,10 @@ name: Pre-deploy
 # Main-only. Build/test (reuses ci-build-test.yml), publish the image to GHCR, validate manifests, then prepare the
 # cluster (namespace + pull secret + app secret) and upsert the Argo CD app.
 # On success for `main`, the Deploy workflow is triggered via workflow_run.
+#
+# Pushes that only touch deploy/, .github/, .agents/ or *.md skip test + image build:
+# manifests are still validated and the cluster prepared, and Deploy re-syncs the
+# image that is already running (passed on via the `deploy-tag` artifact).
 
 on:
   push:
@@ -20,8 +24,43 @@ env:
   MANIFEST_PATH: deploy/k8s/overlays/homelab
 
 jobs:
+  changes:
+    name: Detect app changes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      app: ${{ steps.diff.outputs.app }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Diff against previous push
+        id: diff
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          app=true
+          # Manual runs, first pushes and force-pushes over unknown history: rebuild.
+          if [[ "$GITHUB_EVENT_NAME" == push && -n "$BEFORE" \
+                && "$BEFORE" != 0000000000000000000000000000000000000000 ]] \
+             && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+            app=false
+            while IFS= read -r f; do
+              case "$f" in
+                deploy/*|.github/*|.agents/*|*.md|"") ;;
+                *) app=true; echo "App change: $f"; break ;;
+              esac
+            done < <(git diff --name-only "$BEFORE" "$GITHUB_SHA")
+          fi
+          echo "app=$app" >> "$GITHUB_OUTPUT"
+          echo "Build and push image: $app" >> "$GITHUB_STEP_SUMMARY"
+
   test:
     name: Build and test
+    needs: [changes]
+    if: needs.changes.outputs.app == 'true'
     uses: ./.github/workflows/ci-build-test.yml
     permissions:
       contents: read
@@ -50,7 +89,8 @@ jobs:
   build-image:
     name: Build and push image
     runs-on: ubuntu-latest
-    needs: [test]
+    needs: [changes, test]
+    if: needs.changes.outputs.app == 'true'
     permissions:
       contents: read
       packages: write
@@ -104,8 +144,16 @@ jobs:
     # ARC scale set inside the Proxmox/Talos cluster: reaches the API server and
     # argocd-server over cluster DNS, nothing exposed to the internet.
     runs-on: homelab-runner
-    needs: [build-image, validate-manifests]
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: [changes, test, build-image, validate-manifests]
+    # build-image/test are skipped for deploy-only pushes; still run, but never
+    # after a failure (a failed test also leaves build-image "skipped").
+    if: >-
+      !cancelled() &&
+      github.event_name != 'pull_request' && github.ref == 'refs/heads/main' &&
+      needs.changes.result == 'success' &&
+      needs.validate-manifests.result == 'success' &&
+      contains(fromJSON('["success", "skipped"]'), needs.test.result) &&
+      contains(fromJSON('["success", "skipped"]'), needs.build-image.result)
     environment: production
     permissions:
       contents: read
@@ -158,6 +206,28 @@ jobs:
           Strava__WebhookVerifyToken: ${{ secrets.STRAVA_WEBHOOK_VERIFY_TOKEN }}
           Strava__StateEncryptionKey: ${{ secrets.STRAVA_STATE_ENCRYPTION_KEY }}
         run: ./deploy/k8s/scripts/create-secrets.sh
+
+      # Must run before the upsert, which resets the image to `latest`.
+      - name: Resolve image tag for Deploy
+        env:
+          APP_CHANGED: ${{ needs.changes.outputs.app }}
+        run: |
+          if [[ "$APP_CHANGED" == true ]]; then
+            tag="$GITHUB_SHA"
+          else
+            current="$(argocd app get "$APP_NAME" -o json 2>/dev/null \
+              | grep -oE "\"${IMAGE_NAME}:[^\"\\]+\"" | head -n1 | tr -d '"' || true)"
+            tag="${current##*:}"
+            tag="${tag:-latest}"
+          fi
+          echo "Deploy tag: $tag"
+          printf '%s' "$tag" > "$RUNNER_TEMP/deploy-tag"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deploy-tag
+          path: ${{ runner.temp }}/deploy-tag
+          retention-days: 7
 
       - name: Upsert Argo CD application
         run: |
