@@ -191,7 +191,9 @@ waiting for approval.
 
 | File | Trigger | Runner | Cluster access |
 |---|---|---|---|
-| `ci-build-test.yml` | PR, non-main push, `workflow_call` | `ubuntu-latest` | no |
+| `ci-build-test.yml` | PR, manual, `workflow_call` | `ubuntu-latest` | no |
+| `ci-docker-build.yml` | PR | `ubuntu-latest` | no |
+| `build-image.yml` | `workflow_call` (Pre-deploy, Release, PR check) | `ubuntu-latest` | no |
 | `cd-pre-deploy.yml` | push to `main`, manual | `ubuntu-latest` | no |
 | `cd-release.yml` | push tag `v*.*.*` | `ubuntu-latest` | no (calls Deploy) |
 | `cd-deploy.yml` | called by Release, manual (`version` input) | `homelab-runner` | yes, after approval |
@@ -207,6 +209,12 @@ waiting for approval.
 6. `argocd app sync --prune`, then `argocd app wait --sync --health`.
 
 Only one deploy runs at a time (`concurrency: deploy-production`); later ones queue.
+
+Image builds (`build-image.yml`) run twice per commit: once with `push: false` in
+parallel with the tests to fill the GitHub Actions layer cache, then with
+`push: true` after the tests pass, where every layer is a cache hit. So the build
+no longer waits for the tests, and an image is never pushed for a commit whose
+tests failed (Release treats an existing `:<sha>` image as "tested").
 
 ## Troubleshooting
 
