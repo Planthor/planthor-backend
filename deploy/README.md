@@ -8,7 +8,7 @@ infrastructure and the homelab Kubernetes deployment (Talos on Proxmox, Argo CD)
 | Namespace | `planthor-backend` (Pod Security: `restricted`) |
 | Image | `ghcr.io/devops-self-training/planthor-backend` (private, pulled with `ghcr-pull-secret`) |
 | Ingress | `planthor-api.honle.fun` → ingress-nginx (MetalLB `192.168.1.250`) |
-| Argo CD app | `planthor-backend` (project `planthor`, path `deploy/k8s/overlays/homelab`, revision `main`) |
+| Argo CD app | `planthor-backend` (project `planthor`, path `deploy/k8s/overlays/homelab`, revision = release tag `vX.Y.Z`) |
 | Avatar storage | In-cluster MinIO, bucket `planthor-avatars` |
 | Quartz job store | In-cluster PostgreSQL 16 `quartz-postgres` (StatefulSet, Longhorn 5Gi) |
 
@@ -16,6 +16,8 @@ infrastructure and the homelab Kubernetes deployment (Talos on Proxmox, Argo CD)
 
 ```
 deploy/
+├── README.md                    # this file
+├── RELEASING.md                 # release + approval process
 ├── docker-compose/              # local dev infra (Mongo, Quartz Postgres, Keycloak, pgAdmin)
 │   ├── compose.yaml             # see docker-compose/README.md
 │   ├── keycloak/realms/
@@ -41,7 +43,7 @@ deploy/
 │   │       └── ingress.yaml     # nginx, HTTP only (no cert-manager in the cluster)
 │   ├── argocd/
 │   │   ├── appproject.yaml      # AppProject `planthor` (applied once by an admin)
-│   │   └── application.yaml     # Argo CD Application → deploy/k8s/overlays/homelab
+│   │   └── application.yaml     # Argo CD Application → deploy/k8s/overlays/homelab (revision pinned per release)
 │   ├── bootstrap/               # one-time admin setup, NOT synced by Argo CD
 │   │   ├── README.md
 │   │   └── deployer-rbac.yaml
@@ -76,6 +78,8 @@ Follow [`k8s/bootstrap/README.md`](k8s/bootstrap/README.md). In short:
 2. Create the Argo CD CI account `planthor-ci` and generate its API token.
 3. Create the MinIO bucket, public-read on `avatars/`, and a scoped MinIO user.
 4. Add the GitHub secrets listed there to the `production` environment.
+5. Set required reviewers and tag rules on `production`: see
+   [`RELEASING.md`](RELEASING.md#one-time-github-setup).
 
 ## Configuration
 
@@ -117,7 +121,7 @@ exist and be reachable from the cluster.
 
 ### Creating secrets locally
 
-Pre-deploy creates the secrets on every push to `main`. To create them by hand
+The Deploy workflow creates the secrets on every approved release deploy. To create them by hand
 (first install, or before the GitHub secrets exist), put the values in
 `deploy/k8s/scripts/.env`. It is git-ignored; keep it `chmod 600`. The keys are
 the env var names from the script header, not the GitHub secret names:
@@ -148,7 +152,7 @@ kubectl -n planthor-backend get secrets
 
 The subshell `( ... )` keeps the values out of your interactive shell, and
 `set -a` exports them so the script can see them. Keep the GitHub secrets in
-sync with `.env`: the next Pre-deploy run overwrites the cluster secrets with
+sync with `.env`: the next Deploy run overwrites the cluster secrets with
 the GitHub values.
 
 ## Quartz PostgreSQL
@@ -166,9 +170,9 @@ the GitHub values.
 
 ## Argo CD Application
 
-`k8s/argocd/application.yaml` is the single definition of the app. Pre-deploy runs
-`argocd app create --upsert -f deploy/k8s/argocd/application.yaml` on every push to
-`main`, which resets the image to `latest`; Deploy then pins the commit SHA.
+`k8s/argocd/application.yaml` is the single definition of the app. Each Deploy run
+upserts it (`argocd app create --upsert -f deploy/k8s/argocd/application.yaml`),
+which resets revision/image to `main`/`latest`, then pins both to the release tag.
 Sync is manual (driven by the Deploy workflow). To register it by hand:
 
 ```bash
@@ -198,28 +202,31 @@ PR / feature branch ──► ci-build-test.yml     build + test only
 push to main ─────────► cd-pre-deploy.yml
                           ├─ ci-build-test.yml (reused)
                           ├─ validate manifests (schema cmp + kustomize + kubeconform)
-                          ├─ build & push ghcr.io/devops-self-training/planthor-backend:{sha,sha-<short>,main,latest}
-                          └─ [homelab-runner] create secrets, argocd app create --upsert
-                                   │ success
-                                   ▼
-                        cd-deploy.yml   [homelab-runner]
-                          argocd app set --kustomize-image planthor-backend:<sha>
-                          argocd app sync --prune
-                          argocd app wait --health
+                          └─ build & push ghcr.io/devops-self-training/planthor-backend:{sha,sha-<short>,main,latest}
+                        (nothing is deployed)
+
+push tag vX.Y.Z ──────► cd-release.yml
+                          ├─ verify: SemVer tag, commit is on main
+                          ├─ build image only if GHCR has none for the commit
+                          ├─ retag :<sha> → :vX.Y.Z (same digest; existing tags never move)
+                          ├─ GitHub Release with generated notes
+                          └─ cd-deploy.yml   [homelab-runner, environment: production]
+                               ⏸ waits for a required reviewer to approve
+                               create secrets, argocd app create --upsert
+                               argocd app set --revision vX.Y.Z --kustomize-image planthor-backend:vX.Y.Z
+                               argocd app sync --prune
+                               argocd app wait --health
 ```
 
-Pushes that only change `deploy/`, `.github/`, `.agents/` or `*.md` skip the test and
-image build. Pre-deploy still validates manifests, refreshes secrets and upserts the
-app, then hands Deploy the image tag already running (artifact `deploy-tag`), so
-Deploy re-syncs the manifests without a new image. Manual Pre-deploy runs always
-rebuild.
+A release pins both the image and the manifests (Argo CD `targetRevision`) to the
+tag, so what runs in the cluster is exactly the tagged commit.
+
+Full release guide (versioning, cutting a release, approving, rollback, hotfix,
+one-time GitHub setup, troubleshooting): [`RELEASING.md`](RELEASING.md).
 
 Jobs that touch the cluster run on the ARC scale set `homelab-runner` inside
 the cluster. They reach `argocd-server.argocd.svc.cluster.local` and the API
 server over cluster DNS, so nothing has to be exposed publicly.
-
-Manual deploy or rollback: run the **Deploy** workflow with `image_tag` set to
-a commit SHA (or `latest`, which also restarts the Deployment).
 
 ## Manual operations
 
@@ -234,8 +241,8 @@ kubectl -n planthor-backend get pods,svc,ingress
 # Logs
 kubectl -n planthor-backend logs deploy/planthor-backend -f
 
-# Roll out a specific image by hand
-argocd app set planthor-backend --kustomize-image ghcr.io/devops-self-training/planthor-backend:<sha>
+# Roll out a specific release by hand (prefer the Deploy workflow)
+argocd app set planthor-backend --revision <vX.Y.Z> --kustomize-image ghcr.io/devops-self-training/planthor-backend:<vX.Y.Z>
 argocd app sync planthor-backend && argocd app wait planthor-backend --health
 
 # Recreate secrets locally (see "Creating secrets locally")
@@ -247,8 +254,8 @@ argocd app sync planthor-backend && argocd app wait planthor-backend --health
 | Symptom | Check |
 |---|---|
 | `ImagePullBackOff` | `ghcr-pull-secret` exists and the PAT has `read:packages` on `devops-self-training/planthor-backend` |
-| `CreateContainerConfigError` | `planthor-backend-secrets` missing → re-run Pre-deploy or the script |
-| Pod crash: `ConnectionStrings:Quartz is required` | `planthor-backend-secrets` missing → re-run Pre-deploy |
+| `CreateContainerConfigError` | `planthor-backend-secrets` missing → re-run Deploy or the script |
+| Pod crash: `ConnectionStrings:Quartz is required` | `planthor-backend-secrets` missing → re-run Deploy |
 | API logs `password authentication failed for user "quartz"` | `QUARTZ_DB_PASSWORD` changed after first init → `ALTER USER` (see above) |
 | `quartz-postgres-0` Pending | Longhorn PVC not bound: `kubectl -n planthor-backend describe pvc data-quartz-postgres-0` |
 | Pod crash: `Storage:S3:... is not configured` | MinIO keys missing, or ConfigMap S3 values wrong |

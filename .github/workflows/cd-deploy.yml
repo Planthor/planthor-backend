@@ -1,19 +1,29 @@
 name: Deploy
 
-# Rolls out an image tag through Argo CD. Runs automatically after a successful
-# Pre-deploy on main, or manually with a chosen tag.
+# Rolls out a release tag through Argo CD. Called by cd-release.yml after a
+# vX.Y.Z tag is pushed, or run manually to roll back to an earlier release.
+#
+# The job uses the `production` environment. Configure required reviewers on it
+# (Settings > Environments > production) so every deploy waits for approval,
+# and limit its deployment tags to `v*`.
+#
+# Manifests come from the release tag (Argo CD targetRevision = tag) and the
+# image is ghcr.io/devops-self-training/planthor-backend:<tag>, so a release
+# pins both code and config. Secrets and the Argo CD app are refreshed from the
+# tag before the sync.
 
 on:
-  workflow_run:
-    workflows: ["Pre-deploy"]
-    types: [completed]
-    branches: ["main"]
+  workflow_call:
+    inputs:
+      version:
+        description: "Release tag to deploy (vX.Y.Z)"
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
-      image_tag:
-        description: "Image tag in ghcr.io/devops-self-training/planthor-backend (commit SHA or latest)"
+      version:
+        description: "Release tag to deploy or roll back to (vX.Y.Z)"
         required: true
-        default: latest
         type: string
 
 concurrency:
@@ -22,83 +32,127 @@ concurrency:
 
 env:
   IMAGE_NAME: ghcr.io/devops-self-training/planthor-backend
+  IMAGE_REPO: devops-self-training/planthor-backend
   APP_NAME: planthor-backend
+  APP_NAMESPACE: planthor-backend
   ARGOCD_SERVER: ${{ vars.ARGOCD_SERVER || 'argocd-server.argocd.svc.cluster.local' }}
-  ARGOCD_AUTH_TOKEN: ${{ secrets.ARGOCD_AUTH_TOKEN }}
   # In-cluster argocd-server uses a self-signed cert; traffic stays inside the cluster.
   ARGOCD_OPTS: --grpc-web --insecure
 
 jobs:
   deploy:
-    name: Sync Argo CD application
-    # ARC scale set inside the Proxmox/Talos cluster (reaches argocd-server via cluster DNS).
+    name: Deploy release to production
+    # ARC scale set inside the Proxmox/Talos cluster: reaches the API server and
+    # argocd-server over cluster DNS, nothing exposed to the internet.
     runs-on: homelab-runner
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.event == 'push')
-    environment: production
+    environment:
+      name: production
+      url: https://planthor-api.honle.fun/v1/healthz
     permissions:
       contents: read
-      actions: read # download the deploy-tag artifact from the Pre-deploy run
+      packages: read # check that the release image exists in GHCR
+    env:
+      VERSION: ${{ inputs.version }}
+      ARGOCD_AUTH_TOKEN: ${{ secrets.ARGOCD_AUTH_TOKEN }}
     steps:
-      # Pre-deploy skips the image build for deploy-only pushes, so the commit SHA
-      # may have no image; it publishes the tag to roll out as an artifact.
-      - name: Download tag from Pre-deploy
-        if: github.event_name == 'workflow_run'
-        continue-on-error: true
-        uses: actions/download-artifact@v4
-        with:
-          name: deploy-tag
-          run-id: ${{ github.event.workflow_run.id }}
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/deploy-tag
-
-      - name: Resolve image tag
-        id: tag
-        env:
-          INPUT_TAG: ${{ inputs.image_tag }}
-          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+      - name: Validate version
         run: |
-          tag="$INPUT_TAG"
-          f="$RUNNER_TEMP/deploy-tag/deploy-tag"
-          if [[ -z "$tag" && -s "$f" ]]; then tag="$(cat "$f")"; fi
-          tag="${tag:-$RUN_SHA}"
-          echo "Deploying tag: $tag"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          semver='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$'
+          if [[ ! "$VERSION" =~ $semver ]]; then
+            echo "::error::'$VERSION' is not a release tag (vMAJOR.MINOR.PATCH[-pre])"
+            exit 1
+          fi
 
-      - name: Install Argo CD CLI (matches server version)
+      # Fails when the git tag does not exist.
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.version }}
+
+      - name: Check release image exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          token="$(curl -sSf -u "${GITHUB_ACTOR}:${GH_TOKEN}" \
+            "https://ghcr.io/token?scope=repository:${IMAGE_REPO}:pull" \
+            | sed -E 's/.*"token":"([^"]+)".*/\1/')"
+          code="$(curl -s -o /dev/null -w '%{http_code}' -I \
+            -H "Authorization: Bearer ${token}" \
+            -H 'Accept: application/vnd.oci.image.index.v1+json' \
+            -H 'Accept: application/vnd.oci.image.manifest.v1+json' \
+            -H 'Accept: application/vnd.docker.distribution.manifest.list.v2+json' \
+            -H 'Accept: application/vnd.docker.distribution.manifest.v2+json' \
+            "https://ghcr.io/v2/${IMAGE_REPO}/manifests/${VERSION}")"
+          if [[ "$code" != 200 ]]; then
+            echo "::error::${IMAGE_NAME}:${VERSION} not found in GHCR (HTTP $code)"
+            exit 1
+          fi
+
+      - name: Install kubectl and Argo CD CLI
         run: |
           bin="$RUNNER_TEMP/bin"; mkdir -p "$bin"
+          kver="$(curl -sSfL https://dl.k8s.io/release/stable.txt)"
+          curl -sSfL -o "$bin/kubectl" "https://dl.k8s.io/release/${kver}/bin/linux/amd64/kubectl"
+          # CLI served by our own Argo CD -> always matches the server version.
           curl -sSfLk -o "$bin/argocd" "https://${ARGOCD_SERVER}/download/argocd-linux-amd64"
-          chmod +x "$bin/argocd"
+          chmod +x "$bin/kubectl" "$bin/argocd"
           echo "$bin" >> "$GITHUB_PATH"
-          # GITHUB_PATH only applies to later steps; call by full path here.
-          "$bin/argocd" version
 
-      - name: Set image
+      - name: Configure kubeconfig (planthor-deployer, namespace-scoped)
         env:
-          TAG: ${{ steps.tag.outputs.tag }}
-        run: argocd app set "$APP_NAME" --kustomize-image "${IMAGE_NAME}:${TAG}"
+          KUBE_TOKEN: ${{ secrets.KUBE_TOKEN }}
+          KUBE_CA: ${{ secrets.KUBE_CA }}
+        run: |
+          umask 077
+          printf '%s' "$KUBE_CA" | base64 -d > "$RUNNER_TEMP/ca.crt"
+          export KUBECONFIG="$RUNNER_TEMP/kubeconfig"
+          echo "KUBECONFIG=$KUBECONFIG" >> "$GITHUB_ENV"
+          kubectl config set-cluster talos --server=https://kubernetes.default.svc --certificate-authority="$RUNNER_TEMP/ca.crt" --embed-certs
+          kubectl config set-credentials planthor-deployer --token="$KUBE_TOKEN"
+          kubectl config set-context deploy --cluster=talos --user=planthor-deployer --namespace="$APP_NAMESPACE"
+          kubectl config use-context deploy
+          rm -f "$RUNNER_TEMP/ca.crt"
+
+      - name: Create GHCR pull secret and app secret
+        env:
+          NAMESPACE: ${{ env.APP_NAMESPACE }}
+          GHCR_USERNAME: ${{ secrets.GHCR_PULL_USERNAME }}
+          GHCR_TOKEN: ${{ secrets.GHCR_PULL_TOKEN }}
+          ConnectionStrings__PlanthorDbContext: ${{ secrets.MONGODB_CONNECTION_STRING }}
+          QUARTZ_DB_PASSWORD: ${{ secrets.QUARTZ_DB_PASSWORD }}
+          MediatR__LicenseKey: ${{ secrets.MEDIATR_LICENSE_KEY }}
+          Authentication__Keycloak__ClientSecret: ${{ secrets.KEYCLOAK_CLIENT_SECRET }}
+          Storage__S3__AccessKey: ${{ secrets.MINIO_ACCESS_KEY }}
+          Storage__S3__SecretKey: ${{ secrets.MINIO_SECRET_KEY }}
+          Strava__ClientId: ${{ secrets.STRAVA_CLIENT_ID }}
+          Strava__ClientSecret: ${{ secrets.STRAVA_CLIENT_SECRET }}
+          Strava__WebhookVerifyToken: ${{ secrets.STRAVA_WEBHOOK_VERIFY_TOKEN }}
+          Strava__StateEncryptionKey: ${{ secrets.STRAVA_STATE_ENCRYPTION_KEY }}
+        run: ./deploy/k8s/scripts/create-secrets.sh
+
+      - name: Upsert Argo CD application
+        run: |
+          # Single source of truth for the Application spec: deploy/k8s/argocd/application.yaml
+          # (sync is manual, so the upsert's defaults are not rolled out on their own).
+          argocd app create --upsert -f deploy/k8s/argocd/application.yaml
+
+      - name: Pin release revision and image
+        run: |
+          argocd app set "$APP_NAME" \
+            --revision "$VERSION" \
+            --kustomize-image "${IMAGE_NAME}:${VERSION}"
+          argocd app get "$APP_NAME" --refresh > /dev/null
 
       - name: Sync
         run: argocd app sync "$APP_NAME" --prune --timeout 300
-
-      - name: Restart when deploying a mutable tag
-        if: steps.tag.outputs.tag == 'latest'
-        run: |
-          argocd app actions run "$APP_NAME" restart \
-            --kind Deployment --resource-name "$APP_NAME"
 
       - name: Wait for healthy
         run: argocd app wait "$APP_NAME" --sync --health --timeout 600
 
       - name: Summary
-        env:
-          TAG: ${{ steps.tag.outputs.tag }}
         run: |
           {
-            echo "### Deployed \`${IMAGE_NAME}:${TAG}\`"
+            echo "### Deployed \`${VERSION}\`"
+            echo "Image \`${IMAGE_NAME}:${VERSION}\`, manifests at tag \`${VERSION}\`"
             echo '```'
             argocd app get "$APP_NAME"
             echo '```'

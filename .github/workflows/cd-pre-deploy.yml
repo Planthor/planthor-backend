@@ -1,12 +1,13 @@
 name: Pre-deploy
 
-# Main-only. Build/test (reuses ci-build-test.yml), publish the image to GHCR, validate manifests, then prepare the
-# cluster (namespace + pull secret + app secret) and upsert the Argo CD app.
-# On success for `main`, the Deploy workflow is triggered via workflow_run.
+# Main-only. Build/test (reuses ci-build-test.yml), validate manifests and publish the
+# image to GHCR (tags: full SHA, sha-<short>, main, latest). Nothing touches the cluster:
+# production rollouts only happen from a release tag (cd-release.yml), behind the
+# `production` environment approval.
 #
-# Pushes that only touch deploy/, .github/, .agents/ or *.md skip test + image build:
-# manifests are still validated and the cluster prepared, and Deploy re-syncs the
-# image that is already running (passed on via the `deploy-tag` artifact).
+# Pushes that only touch deploy/, .github/, .agents/ or *.md skip test + image build;
+# manifests are still validated. cd-release.yml builds the image itself if a tagged
+# commit has none.
 
 on:
   push:
@@ -121,7 +122,7 @@ jobs:
         with:
           images: ${{ env.IMAGE_NAME }}
           tags: |
-            # Full commit SHA: what deploy.yml rolls out (workflow_run.head_sha)
+            # Full commit SHA: cd-release.yml retags it as the release version
             type=sha,format=long,prefix=
             # Short SHA for humans
             type=sha,prefix=sha-
@@ -143,99 +144,3 @@ jobs:
           annotations: ${{ steps.meta.outputs.annotations }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
-
-  prepare-cluster:
-    name: Prepare cluster and Argo CD app
-    # ARC scale set inside the Proxmox/Talos cluster: reaches the API server and
-    # argocd-server over cluster DNS, nothing exposed to the internet.
-    runs-on: homelab-runner
-    needs: [changes, test, build-image, validate-manifests]
-    # build-image/test are skipped for deploy-only pushes; still run, but never
-    # after a failure (a failed test also leaves build-image "skipped").
-    if: >-
-      !cancelled() &&
-      github.event_name != 'pull_request' && github.ref == 'refs/heads/main' &&
-      needs.changes.result == 'success' &&
-      needs.validate-manifests.result == 'success' &&
-      contains(fromJSON('["success", "skipped"]'), needs.test.result) &&
-      contains(fromJSON('["success", "skipped"]'), needs.build-image.result)
-    environment: production
-    permissions:
-      contents: read
-    env:
-      ARGOCD_SERVER: ${{ vars.ARGOCD_SERVER || 'argocd-server.argocd.svc.cluster.local' }}
-      ARGOCD_AUTH_TOKEN: ${{ secrets.ARGOCD_AUTH_TOKEN }}
-      # argocd-server serves a self-signed cert in-cluster; traffic never leaves the cluster.
-      ARGOCD_OPTS: --grpc-web --insecure
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install kubectl and Argo CD CLI
-        run: |
-          bin="$RUNNER_TEMP/bin"; mkdir -p "$bin"
-          kver="$(curl -sSfL https://dl.k8s.io/release/stable.txt)"
-          curl -sSfL -o "$bin/kubectl" "https://dl.k8s.io/release/${kver}/bin/linux/amd64/kubectl"
-          # CLI served by our own Argo CD -> always matches the server version.
-          curl -sSfLk -o "$bin/argocd" "https://${ARGOCD_SERVER}/download/argocd-linux-amd64"
-          chmod +x "$bin/kubectl" "$bin/argocd"
-          echo "$bin" >> "$GITHUB_PATH"
-
-      - name: Configure kubeconfig (planthor-deployer, namespace-scoped)
-        env:
-          KUBE_TOKEN: ${{ secrets.KUBE_TOKEN }}
-          KUBE_CA: ${{ secrets.KUBE_CA }}
-        run: |
-          umask 077
-          printf '%s' "$KUBE_CA" | base64 -d > "$RUNNER_TEMP/ca.crt"
-          export KUBECONFIG="$RUNNER_TEMP/kubeconfig"
-          echo "KUBECONFIG=$KUBECONFIG" >> "$GITHUB_ENV"
-          kubectl config set-cluster talos --server=https://kubernetes.default.svc --certificate-authority="$RUNNER_TEMP/ca.crt" --embed-certs
-          kubectl config set-credentials planthor-deployer --token="$KUBE_TOKEN"
-          kubectl config set-context deploy --cluster=talos --user=planthor-deployer --namespace="$APP_NAMESPACE"
-          kubectl config use-context deploy
-          rm -f "$RUNNER_TEMP/ca.crt"
-
-      - name: Create GHCR pull secret and app secret
-        env:
-          NAMESPACE: ${{ env.APP_NAMESPACE }}
-          GHCR_USERNAME: ${{ secrets.GHCR_PULL_USERNAME }}
-          GHCR_TOKEN: ${{ secrets.GHCR_PULL_TOKEN }}
-          ConnectionStrings__PlanthorDbContext: ${{ secrets.MONGODB_CONNECTION_STRING }}
-          QUARTZ_DB_PASSWORD: ${{ secrets.QUARTZ_DB_PASSWORD }}
-          MediatR__LicenseKey: ${{ secrets.MEDIATR_LICENSE_KEY }}
-          Authentication__Keycloak__ClientSecret: ${{ secrets.KEYCLOAK_CLIENT_SECRET }}
-          Storage__S3__AccessKey: ${{ secrets.MINIO_ACCESS_KEY }}
-          Storage__S3__SecretKey: ${{ secrets.MINIO_SECRET_KEY }}
-          Strava__ClientId: ${{ secrets.STRAVA_CLIENT_ID }}
-          Strava__ClientSecret: ${{ secrets.STRAVA_CLIENT_SECRET }}
-          Strava__WebhookVerifyToken: ${{ secrets.STRAVA_WEBHOOK_VERIFY_TOKEN }}
-          Strava__StateEncryptionKey: ${{ secrets.STRAVA_STATE_ENCRYPTION_KEY }}
-        run: ./deploy/k8s/scripts/create-secrets.sh
-
-      # Must run before the upsert, which resets the image to `latest`.
-      - name: Resolve image tag for Deploy
-        env:
-          APP_CHANGED: ${{ needs.changes.outputs.app }}
-        run: |
-          if [[ "$APP_CHANGED" == true ]]; then
-            tag="$GITHUB_SHA"
-          else
-            current="$(argocd app get "$APP_NAME" -o json 2>/dev/null \
-              | grep -oE "\"${IMAGE_NAME}:[^\"\\]+\"" | head -n1 | tr -d '"' || true)"
-            tag="${current##*:}"
-            tag="${tag:-latest}"
-          fi
-          echo "Deploy tag: $tag"
-          printf '%s' "$tag" > "$RUNNER_TEMP/deploy-tag"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: deploy-tag
-          path: ${{ runner.temp }}/deploy-tag
-          retention-days: 7
-
-      - name: Upsert Argo CD application
-        run: |
-          # Single source of truth for the Application spec: deploy/k8s/argocd/application.yaml
-          argocd app create --upsert -f deploy/k8s/argocd/application.yaml
-          argocd app get "$APP_NAME" --refresh
