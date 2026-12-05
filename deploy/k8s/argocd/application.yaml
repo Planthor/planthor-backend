@@ -5,7 +5,9 @@
 # or once by hand:
 #   kubectl apply -n argocd -f deploy/k8s/argocd/application.yaml
 #
-# Sync is manual on purpose: cd-deploy.yml sets the image tag and runs the sync.
+# Sync is manual on purpose: cd-deploy.yml (approved via the `production` GitHub
+# environment) pins targetRevision and the image to a release tag (vX.Y.Z) and
+# runs the sync. targetRevision/image below are only the upsert defaults.
 # No resources-finalizer: deleting the Application leaves workloads and the
 # Quartz PostgreSQL volume in place.
 apiVersion: argoproj.io/v1alpha1

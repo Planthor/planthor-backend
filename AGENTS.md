@@ -97,8 +97,13 @@ Workflows (`.github/workflows/`):
 | File | Trigger | Does |
 |---|---|---|
 | `ci-build-test.yml` | PR, non-main push, `workflow_call` | build + test only |
-| `cd-pre-deploy.yml` | push to `main` | test, validate manifests, push image, create secrets, `argocd app create --upsert` |
-| `cd-deploy.yml` | after Pre-deploy succeeds / manual | `argocd app set` image → sync → wait healthy |
+| `cd-pre-deploy.yml` | push to `main` | test, validate manifests, push image (`<sha>`, `latest`); no cluster access |
+| `cd-release.yml` | push tag `vX.Y.Z` (on `main`) | verify tag, retag image `<sha>` → `vX.Y.Z`, GitHub Release, call Deploy |
+| `cd-deploy.yml` | called by Release / manual (rollback) | **`production` approval** → secrets, upsert app, pin revision + image to tag → sync → wait healthy |
+
+Production deploys only happen from release tags and wait for a required reviewer
+on the `production` GitHub environment. Never move or delete a pushed release tag.
+Release process: [`deploy/RELEASING.md`](deploy/RELEASING.md).
 
 Cluster jobs run on the self-hosted ARC runner `homelab-runner`; image
 build/test jobs run on `ubuntu-latest` (ARC runners have no Docker daemon).

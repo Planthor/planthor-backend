@@ -446,7 +446,7 @@ The deployment service account needs permission to deploy Cloud Run revisions (`
 
 #### Container image publishing
 
-Pushes to `main` run the **Pre-deploy** workflow, which publishes the backend image to GitHub Container Registry (`ghcr.io/devops-self-training/planthor-backend`, tags `<commit-sha>` and `latest`) using the workflow `GITHUB_TOKEN` (`packages: write`). The image is then rolled out to Kubernetes by Argo CD — see [`deploy/README.md`](deploy/README.md).
+Pushes to `main` run the **Pre-deploy** workflow, which publishes the backend image to GitHub Container Registry (`ghcr.io/devops-self-training/planthor-backend`, tags `<commit-sha>` and `latest`) using the workflow `GITHUB_TOKEN` (`packages: write`). Production releases are cut by pushing a SemVer tag (`vX.Y.Z`) on `main`; after approval on the `production` environment the release is rolled out to Kubernetes by Argo CD — see [`deploy/RELEASING.md`](deploy/RELEASING.md) and [`deploy/README.md`](deploy/README.md).
 
 #### Strava
 
