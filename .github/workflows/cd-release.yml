@@ -1,0 +1,214 @@
+name: Release
+
+# Production releases. Push a SemVer tag on a commit that is on main:
+#   git tag -a v1.4.0 -m "v1.4.0" && git push origin v1.4.0
+# (or publish a GitHub Release with a new tag, which pushes the tag for you).
+#
+# 1. verify      tag is SemVer and its commit is on main
+# 2. test/build  only when GHCR has no image for that commit yet
+# 3. tag-image   retag ghcr.io/...:<sha> as ghcr.io/...:<version> (same digest, no rebuild)
+# 4. release     create the GitHub Release with generated notes (if none exists)
+# 5. deploy      cd-deploy.yml: waits for approval on the `production` environment,
+#                then deploys manifests at the tag + image <version>
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+      - "v[0-9]+.[0-9]+.[0-9]+-*"
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  IMAGE_NAME: ghcr.io/devops-self-training/planthor-backend
+
+jobs:
+  verify:
+    name: Verify release tag
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+      prerelease: ${{ steps.tag.outputs.prerelease }}
+      image_exists: ${{ steps.image.outputs.exists }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate tag
+        id: tag
+        run: |
+          version="$GITHUB_REF_NAME"
+          semver='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$'
+          if [[ ! "$version" =~ $semver ]]; then
+            echo "::error::Tag '$version' is not SemVer (vMAJOR.MINOR.PATCH[-pre])"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::Tag '$version' points to $GITHUB_SHA, which is not on main"
+            exit 1
+          fi
+          prerelease=false
+          [[ "$version" == *-* ]] && prerelease=true
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+          echo "Release \`$version\` from \`$GITHUB_SHA\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check image for commit
+        id: image
+        run: |
+          if docker buildx imagetools inspect "${IMAGE_NAME}:${GITHUB_SHA}" > /dev/null 2>&1; then
+            exists=true
+          else
+            exists=false
+          fi
+          echo "Image ${IMAGE_NAME}:${GITHUB_SHA} exists: $exists"
+          echo "exists=$exists" >> "$GITHUB_OUTPUT"
+
+  # Commits that only touched deploy/, .github/, .agents/ or *.md have no image yet.
+  test:
+    name: Build and test
+    needs: [verify]
+    if: needs.verify.outputs.image_exists == 'false'
+    uses: ./.github/workflows/ci-build-test.yml
+    permissions:
+      contents: read
+
+  build-image:
+    name: Build and push image
+    runs-on: ubuntu-latest
+    needs: [verify, test]
+    if: needs.verify.outputs.image_exists == 'false'
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE_NAME }}
+          tags: |
+            type=sha,format=long,prefix=
+            type=sha,prefix=sha-
+          labels: |
+            org.opencontainers.image.title=planthor-backend
+            org.opencontainers.image.description=Planthor Web API
+            org.opencontainers.image.vendor=devops-self-training
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          annotations: ${{ steps.meta.outputs.annotations }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  tag-image:
+    name: Tag image with version
+    runs-on: ubuntu-latest
+    needs: [verify, build-image]
+    if: >-
+      !cancelled() &&
+      needs.verify.result == 'success' &&
+      contains(fromJSON('["success", "skipped"]'), needs.build-image.result)
+    permissions:
+      contents: read
+      packages: write
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+    steps:
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Retag commit image
+        run: |
+          # Release tags are immutable: refuse to move an existing version tag.
+          if docker buildx imagetools inspect "${IMAGE_NAME}:${VERSION}" > /dev/null 2>&1; then
+            want="$(docker buildx imagetools inspect "${IMAGE_NAME}:${GITHUB_SHA}" \
+              --format '{{json .Manifest.Digest}}')"
+            have="$(docker buildx imagetools inspect "${IMAGE_NAME}:${VERSION}" \
+              --format '{{json .Manifest.Digest}}')"
+            if [[ "$want" != "$have" ]]; then
+              echo "::error::${IMAGE_NAME}:${VERSION} already exists with another digest"
+              exit 1
+            fi
+            echo "${IMAGE_NAME}:${VERSION} already points to ${GITHUB_SHA}"
+            exit 0
+          fi
+          docker buildx imagetools create \
+            --tag "${IMAGE_NAME}:${VERSION}" \
+            "${IMAGE_NAME}:${GITHUB_SHA}"
+          echo "Image \`${IMAGE_NAME}:${VERSION}\`" >> "$GITHUB_STEP_SUMMARY"
+
+  github-release:
+    name: Create GitHub Release
+    runs-on: ubuntu-latest
+    needs: [verify, tag-image]
+    if: ${{ !cancelled() && needs.tag-image.result == 'success' }}
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.verify.outputs.version }}
+      PRERELEASE: ${{ needs.verify.outputs.prerelease }}
+    steps:
+      - name: Create release
+        run: |
+          # A release published from the UI already exists: leave it alone.
+          if gh release view "$VERSION" > /dev/null 2>&1; then
+            echo "Release $VERSION already exists"
+            exit 0
+          fi
+          flags=()
+          [[ "$PRERELEASE" == true ]] && flags+=(--prerelease)
+          gh release create "$VERSION" --verify-tag --generate-notes \
+            --title "$VERSION" "${flags[@]}"
+
+  deploy:
+    name: Deploy
+    needs: [verify, tag-image]
+    if: ${{ !cancelled() && needs.tag-image.result == 'success' }}
+    uses: ./.github/workflows/cd-deploy.yml
+    with:
+      version: ${{ needs.verify.outputs.version }}
+    secrets: inherit
+    permissions:
+      contents: read
+      packages: read
