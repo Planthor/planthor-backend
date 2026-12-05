@@ -1,0 +1,24 @@
+# Argo CD AppProject for planthor. NOT part of any kustomization.
+#
+# Applied once by a cluster admin (the planthor-ci account cannot manage projects):
+#   kubectl apply -n argocd -f deploy/k8s/argocd/appproject.yaml
+#
+# Restricts planthor apps to this repo and the planthor-backend namespace.
+# The only cluster-scoped kind allowed is the Namespace from the homelab overlay.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: planthor
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: planthor
+spec:
+  description: Planthor fitness planning platform
+  sourceRepos:
+    - https://github.com/devops-self-training/planthor-backend.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: planthor-backend
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace

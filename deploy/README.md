@@ -8,7 +8,7 @@ infrastructure and the homelab Kubernetes deployment (Talos on Proxmox, Argo CD)
 | Namespace | `planthor-backend` (Pod Security: `restricted`) |
 | Image | `ghcr.io/devops-self-training/planthor-backend` (private, pulled with `ghcr-pull-secret`) |
 | Ingress | `planthor-api.honle.fun` → ingress-nginx (MetalLB `192.168.1.250`) |
-| Argo CD app | `planthor-backend` (project `default`, path `deploy/k8s/overlays/homelab`, revision `main`) |
+| Argo CD app | `planthor-backend` (project `planthor`, path `deploy/k8s/overlays/homelab`, revision `main`) |
 | Avatar storage | In-cluster MinIO, bucket `planthor-avatars` |
 | Quartz job store | In-cluster PostgreSQL 16 `quartz-postgres` (StatefulSet, Longhorn 5Gi) |
 
@@ -40,6 +40,7 @@ deploy/
 │   │       ├── configmap.yaml   # cluster-specific settings (env vars)
 │   │       └── ingress.yaml     # nginx, HTTP only (no cert-manager in the cluster)
 │   ├── argocd/
+│   │   ├── appproject.yaml      # AppProject `planthor` (applied once by an admin)
 │   │   └── application.yaml     # Argo CD Application → deploy/k8s/overlays/homelab
 │   ├── bootstrap/               # one-time admin setup, NOT synced by Argo CD
 │   │   ├── README.md
@@ -171,7 +172,22 @@ the GitHub values.
 Sync is manual (driven by the Deploy workflow). To register it by hand:
 
 ```bash
+kubectl apply -n argocd -f deploy/k8s/argocd/appproject.yaml
 kubectl apply -n argocd -f deploy/k8s/argocd/application.yaml
+```
+
+The app lives in AppProject `planthor` (`k8s/argocd/appproject.yaml`): source
+limited to this repo, destination limited to the `planthor-backend` namespace,
+only `Namespace` allowed at cluster scope. An admin applies it once; `planthor-ci`
+cannot manage projects.
+
+Moving an existing app from `default` to `planthor` (admin, once, before the
+change reaches `main`; CI cannot do it because it needs rights on both projects):
+
+```bash
+kubectl apply -n argocd -f deploy/k8s/argocd/appproject.yaml
+argocd app set planthor-backend --project planthor   # resources are not touched
+# then update planthor-ci RBAC to planthor/planthor-backend (bootstrap/README.md, step 2)
 ```
 
 ## CI/CD flow

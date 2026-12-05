@@ -16,13 +16,16 @@ kubectl -n planthor-backend get secret planthor-deployer-token -o jsonpath='{.da
 ## 2. Argo CD CI account (`planthor-ci`)
 
 ```bash
+# AppProject the app belongs to (planthor-ci cannot create projects)
+kubectl apply -n argocd -f deploy/k8s/argocd/appproject.yaml
+
 kubectl -n argocd patch cm argocd-cm --type merge \
   -p '{"data":{"accounts.planthor-ci":"apiKey"}}'
 
 # Append to the existing policy.csv (keep the current lines!)
 kubectl -n argocd edit cm argocd-rbac-cm
-#   p, role:planthor-ci, applications, *, default/planthor-backend, allow
-#   p, role:planthor-ci, projects, get, default, allow
+#   p, role:planthor-ci, applications, *, planthor/planthor-backend, allow
+#   p, role:planthor-ci, projects, get, planthor, allow
 #   g, planthor-ci, role:planthor-ci
 
 argocd account generate-token --account planthor-ci   # -> ARGOCD_AUTH_TOKEN
