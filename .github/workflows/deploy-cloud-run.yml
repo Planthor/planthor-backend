@@ -16,6 +16,9 @@ on:
 
 jobs:
   deploy:
+    # Disabled 2026-12-08: dev Cloud Run was decommissioned to stop costs.
+    # Running gcloud run deploy would recreate the service. Remove this guard to re-enable.
+    if: ${{ false }}
     name: Deploy Cloud Run service
     runs-on: ubuntu-latest
     permissions:
