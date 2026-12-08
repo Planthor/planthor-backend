@@ -1,0 +1,27 @@
+name: Docker build
+
+# PRs only: catch Dockerfile/publish breakage before main. Runs in parallel with
+# ci-build-test.yml and pushes nothing. Kept out of ci-build-test.yml because that
+# workflow is reused by Pre-deploy/Release, whose `test` jobs grant only
+# `contents: read` (a nested `packages: write` request would reject those runs).
+
+on:
+  pull_request:
+    branches: ["main"]
+
+concurrency:
+  group: docker-build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  docker-build:
+    name: Docker build
+    uses: ./.github/workflows/build-image.yml
+    with:
+      push: false
+    permissions:
+      contents: read
+      packages: write

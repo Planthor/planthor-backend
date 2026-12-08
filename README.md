@@ -24,6 +24,7 @@
 - [Running Tests](#running-tests)
 - [External Integrations](#external-integrations)
 - [Deployment](#deployment)
+- [DevOps & CI/CD](#devops--cicd)
 - [Contributing](#contributing)
 - [Troubleshooting](#troubleshooting)
 - [Resources](#resources)
@@ -90,13 +91,18 @@ tests/
 └── ApiTests/               # API tests with MongoDB and PostgreSQL Testcontainers
 
 deploy/                     # all DevOps files — see deploy/README.md
+├── README.md               # deployment overview, CI/CD flow, operations
+├── RELEASING.md            # release + approval process
 ├── docker-compose/         # local infra: compose.yaml, keycloak/realms, quartz schema
 └── k8s/
     ├── base/               # raw Kubernetes manifests (+ Quartz PostgreSQL)
-    ├── overlays/homelab/   # what Argo CD deploys
-    ├── argocd/             # Argo CD Application
+    ├── overlays/homelab/   # what Argo CD deploys (ConfigMap, Ingress, ServiceMonitor, dashboard)
+    ├── argocd/             # Argo CD AppProject + Application
     ├── bootstrap/          # one-time cluster admin setup
-    └── scripts/            # create-secrets.sh
+    ├── scripts/            # create-secrets.sh
+    └── tools/grafana/      # Grafana dashboard generator
+
+.github/workflows/          # CI/CD pipelines — see DevOps & CI/CD below
 ```
 
 ---
@@ -446,7 +452,8 @@ The deployment service account needs permission to deploy Cloud Run revisions (`
 
 #### Container image publishing
 
-Pushes to `main` run the **Pre-deploy** workflow, which publishes the backend image to GitHub Container Registry (`ghcr.io/devops-self-training/planthor-backend`, tags `<commit-sha>` and `latest`) using the workflow `GITHUB_TOKEN` (`packages: write`). Production releases are cut by pushing a SemVer tag (`vX.Y.Z`) on `main`; after approval on the `production` environment the release is rolled out to Kubernetes by Argo CD — see [`deploy/RELEASING.md`](deploy/RELEASING.md) and [`deploy/README.md`](deploy/README.md).
+Images are published to GitHub Container Registry by the CI/CD pipelines; see
+[DevOps & CI/CD](#devops--cicd).
 
 #### Strava
 
@@ -495,6 +502,88 @@ sudo apt install ca-certificates libc6 libgcc-s1 libicu74 liblttng-ust1 libssl3 
 
 ---
 
+## DevOps & CI/CD
+
+The API runs on a homelab **Talos Kubernetes** cluster (Proxmox), deployed by
+**Argo CD** from the manifests in [`deploy/`](deploy/). Pipelines are GitHub Actions.
+Production is only deployed from a **release tag** (`vX.Y.Z`) and every deploy
+waits for **approval** on the `production` GitHub environment.
+
+| Item | Value |
+| --- | --- |
+| Image | `ghcr.io/devops-self-training/planthor-backend` (private GHCR) |
+| Cluster | Talos on Proxmox, namespace `planthor-backend` (Pod Security `restricted`) |
+| GitOps | Argo CD app `planthor-backend`, project `planthor`, path `deploy/k8s/overlays/homelab` |
+| Ingress | `planthor-api.honle.fun` (ingress-nginx) |
+| Health | `/v1/healthz` on port 8080 (liveness, readiness, startup probes) |
+| Metrics | Prometheus `/metrics` on port 9464, scraped via `ServiceMonitor`; Grafana dashboard ConfigMap |
+| Secrets | Never in git; created in-cluster by `deploy/k8s/scripts/create-secrets.sh` from `production` environment secrets |
+
+### Pipeline flow
+
+```text
+PR to main ───────► Build and test (ci-build-test.yml)      dotnet build + test (Testcontainers)
+                  ∥ Docker build   (ci-docker-build.yml)    image build check, no push
+
+push to main ─────► Pre-deploy (cd-pre-deploy.yml)          nothing is deployed
+                      ├─ build + test        ─┐ in parallel
+                      ├─ image cache warm-up ─┘
+                      ├─ push image :<sha>, :sha-<short>, :main, :latest   (only if tests pass)
+                      └─ validate manifests (kustomize + kubeconform, Quartz schema cmp)
+
+push tag vX.Y.Z ──► Release (cd-release.yml)
+                      ├─ verify SemVer tag, commit is on main
+                      ├─ build + test + push image, only if :<sha> is missing
+                      ├─ retag :<sha> → :vX.Y.Z  (same digest, immutable)
+                      ├─ GitHub Release with generated notes
+                      └─ Deploy (cd-deploy.yml)   [self-hosted homelab-runner]
+                           ⏸ approval on `production` environment
+                           create secrets → upsert Argo CD app
+                           pin revision + image to vX.Y.Z → sync → wait healthy
+```
+
+| Workflow | Trigger | Purpose |
+| --- | --- | --- |
+| `ci-build-test.yml` | PR, manual, reused | Build and test |
+| `ci-docker-build.yml` | PR | Docker build check (no push) |
+| `build-image.yml` | reused only | Shared image build (`push: false` cache warm-up / `push: true`) |
+| `cd-pre-deploy.yml` | push to `main` | Test, publish `:<sha>` image, validate manifests |
+| `cd-release.yml` | tag `vX.Y.Z` | Version the image, GitHub Release, call Deploy |
+| `cd-deploy.yml` | called by Release, manual | Approved rollout through Argo CD; manual run = rollback |
+
+Image build jobs run on `ubuntu-latest`; cluster jobs run on the self-hosted ARC
+runner `homelab-runner` inside the cluster, so the API server and Argo CD are never
+exposed publicly.
+
+### Releasing
+
+```bash
+git switch main && git pull
+git tag -a v1.0.0 -m "v1.0.0"
+git push origin v1.0.0
+```
+
+Then approve the **Deploy** job in **Actions > Release**. A release pins both the
+image and the Kubernetes manifests (Argo CD `targetRevision`) to the tag.
+
+**Rollback:** run **Actions > Deploy** from `main` with `version` set to an earlier
+tag (also needs approval):
+
+```bash
+gh workflow run cd-deploy.yml --ref main -f version=v0.9.0
+```
+
+Full guide (versioning, approval, hotfix, one-time GitHub setup, troubleshooting):
+[`deploy/RELEASING.md`](deploy/RELEASING.md).
+
+### Local infrastructure and cluster docs
+
+- Local Mongo, Quartz PostgreSQL and Keycloak: `docker compose -f deploy/docker-compose/compose.yaml up -d`
+- Deployment overview, configuration, manual operations: [`deploy/README.md`](deploy/README.md)
+- First-time cluster setup (RBAC, Argo CD account, MinIO, GitHub secrets): [`deploy/k8s/bootstrap/README.md`](deploy/k8s/bootstrap/README.md)
+
+---
+
 ## Contributing
 
 ### Development Workflow
@@ -520,7 +609,9 @@ sudo apt install ca-certificates libc6 libgcc-s1 libicu74 liblttng-ust1 libssl3 
    dotnet test
    ```
 
-6. **Push your branch and create a Pull Request**
+6. **Push your branch and create a Pull Request.** PR checks: *Build and test* and
+   *Docker build*. Merging to `main` publishes an image but does not deploy;
+   production ships with the next release tag (see [Releasing](#releasing)).
 
 ### Code Quality Standards
 
@@ -626,6 +717,8 @@ schema checks and why completed triggers may no longer have rows.
 - **[MediatR Documentation](https://github.com/jbogard/MediatR)** — In-process mediator library
 
 ### Project READMEs
+
+- [Deployment README](deploy/README.md) and [Release guide](deploy/RELEASING.md)
 
 Each layer includes detailed documentation:
 

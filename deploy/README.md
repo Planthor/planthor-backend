@@ -197,17 +197,20 @@ argocd app set planthor-backend --project planthor   # resources are not touched
 ## CI/CD flow
 
 ```
-PR / feature branch ──► ci-build-test.yml     build + test only
+PR to main ───────────► ci-build-test.yml     build + test
+                     ∥ ci-docker-build.yml   docker build (no push)
 
 push to main ─────────► cd-pre-deploy.yml
-                          ├─ ci-build-test.yml (reused)
-                          ├─ validate manifests (schema cmp + kustomize + kubeconform)
-                          └─ build & push ghcr.io/devops-self-training/planthor-backend:{sha,sha-<short>,main,latest}
+                          ├─ ci-build-test.yml (reused) ─┐
+                          ├─ build-image.yml push:false ─┤ in parallel (warms layer cache)
+                          │                              ▼ tests passed
+                          ├─ build-image.yml push:true   ghcr.io/devops-self-training/planthor-backend:{sha,sha-<short>,main,latest}
+                          └─ validate manifests (schema cmp + kustomize + kubeconform)
                         (nothing is deployed)
 
 push tag vX.Y.Z ──────► cd-release.yml
                           ├─ verify: SemVer tag, commit is on main
-                          ├─ build image only if GHCR has none for the commit
+                          ├─ test ∥ build image, only if GHCR has none for the commit
                           ├─ retag :<sha> → :vX.Y.Z (same digest; existing tags never move)
                           ├─ GitHub Release with generated notes
                           └─ cd-deploy.yml   [homelab-runner, environment: production]

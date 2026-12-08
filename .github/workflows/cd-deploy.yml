@@ -64,7 +64,7 @@ jobs:
           fi
 
       # Fails when the git tag does not exist.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: refs/tags/${{ inputs.version }}
 
@@ -140,7 +140,6 @@ jobs:
           argocd app set "$APP_NAME" \
             --revision "$VERSION" \
             --kustomize-image "${IMAGE_NAME}:${VERSION}"
-          argocd app get "$APP_NAME" --refresh > /dev/null
 
       - name: Sync
         run: argocd app sync "$APP_NAME" --prune --timeout 300

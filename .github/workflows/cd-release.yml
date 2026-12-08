@@ -5,7 +5,7 @@ name: Release
 # (or publish a GitHub Release with a new tag, which pushes the tag for you).
 #
 # 1. verify      tag is SemVer and its commit is on main
-# 2. test/build  only when GHCR has no image for that commit yet
+# 2. test/build  only when GHCR has no image for that commit yet (build overlaps tests)
 # 3. tag-image   retag ghcr.io/...:<sha> as ghcr.io/...:<version> (same digest, no rebuild)
 # 4. release     create the GitHub Release with generated notes (if none exists)
 # 5. deploy      cd-deploy.yml: waits for approval on the `production` environment,
@@ -36,7 +36,7 @@ jobs:
       prerelease: ${{ steps.tag.outputs.prerelease }}
       image_exists: ${{ steps.image.outputs.exists }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
@@ -59,10 +59,10 @@ jobs:
           echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
           echo "Release \`$version\` from \`$GITHUB_SHA\`" >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
 
       - name: Log in to GHCR
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -88,50 +88,31 @@ jobs:
     permissions:
       contents: read
 
-  build-image:
-    name: Build and push image
-    runs-on: ubuntu-latest
-    needs: [verify, test]
+  warm-image:
+    name: Warm image cache
+    needs: [verify]
     if: needs.verify.outputs.image_exists == 'false'
+    uses: ./.github/workflows/build-image.yml
+    with:
+      push: false
     permissions:
       contents: read
       packages: write
-    steps:
-      - uses: actions/checkout@v4
 
-      - uses: docker/setup-buildx-action@v3
-
-      - name: Log in to GHCR
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Docker metadata
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.IMAGE_NAME }}
-          tags: |
-            type=sha,format=long,prefix=
-            type=sha,prefix=sha-
-          labels: |
-            org.opencontainers.image.title=planthor-backend
-            org.opencontainers.image.description=Planthor Web API
-            org.opencontainers.image.vendor=devops-self-training
-
-      - name: Build and push
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: ./Dockerfile
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          annotations: ${{ steps.meta.outputs.annotations }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+  build-image:
+    name: Push image
+    needs: [verify, test, warm-image]
+    # Waits for warm-image (cache hits), but a failed warm-up only makes it slower.
+    if: >-
+      !cancelled() &&
+      needs.verify.outputs.image_exists == 'false' &&
+      needs.test.result == 'success'
+    uses: ./.github/workflows/build-image.yml
+    with:
+      push: true
+    permissions:
+      contents: read
+      packages: write
 
   tag-image:
     name: Tag image with version
@@ -140,17 +121,17 @@ jobs:
     if: >-
       !cancelled() &&
       needs.verify.result == 'success' &&
-      contains(fromJSON('["success", "skipped"]'), needs.build-image.result)
+      (needs.verify.outputs.image_exists == 'true' || needs.build-image.result == 'success')
     permissions:
       contents: read
       packages: write
     env:
       VERSION: ${{ needs.verify.outputs.version }}
     steps:
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
 
       - name: Log in to GHCR
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}

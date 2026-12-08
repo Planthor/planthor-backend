@@ -1,7 +1,8 @@
 name: Pre-deploy
 
 # Main-only. Build/test (reuses ci-build-test.yml), validate manifests and publish the
-# image to GHCR (tags: full SHA, sha-<short>, main, latest). Nothing touches the cluster:
+# image to GHCR (tags: full SHA, sha-<short>, main, latest). The Docker build runs in
+# parallel with the tests (cache warm-up); the push happens only after tests pass. Nothing touches the cluster:
 # production rollouts only happen from a release tag (cd-release.yml), behind the
 # `production` environment approval.
 #
@@ -14,6 +15,8 @@ on:
     branches: ["main"]
   workflow_dispatch:
 
+# Not cancelled: a cancelled run could still finish its push and move `latest`
+# back to an older commit.
 concurrency:
   group: pre-deploy-${{ github.ref }}
   cancel-in-progress: false
@@ -33,7 +36,7 @@ jobs:
     outputs:
       app: ${{ steps.diff.outputs.app }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
@@ -72,7 +75,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Quartz schema copies in sync
         run: |
@@ -92,55 +95,32 @@ jobs:
             -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/a156431e79b70bc42c4a280a90abc1d5f1045e69/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
             rendered.yaml
 
-  build-image:
-    name: Build and push image
-    runs-on: ubuntu-latest
-    needs: [changes, test]
+  # Overlaps the test job; pushes nothing, only fills the layer cache.
+  warm-image:
+    name: Warm image cache
+    needs: [changes]
     if: needs.changes.outputs.app == 'true'
+    uses: ./.github/workflows/build-image.yml
+    with:
+      push: false
     permissions:
       contents: read
       packages: write
-    steps:
-      - uses: actions/checkout@v4
 
-      - uses: docker/setup-buildx-action@v3
-
-      - name: Log in to GHCR
-        if: github.event_name != 'pull_request'
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          # Package lives under this repo's org, so the job token can push it.
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      # Tags + OCI labels. org.opencontainers.image.source (set automatically)
-      # links the GHCR package to this repo so the job token can push to it.
-      - name: Docker metadata
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.IMAGE_NAME }}
-          tags: |
-            # Full commit SHA: cd-release.yml retags it as the release version
-            type=sha,format=long,prefix=
-            # Short SHA for humans
-            type=sha,prefix=sha-
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=ref,event=branch
-          labels: |
-            org.opencontainers.image.title=planthor-backend
-            org.opencontainers.image.description=Planthor Web API
-            org.opencontainers.image.vendor=devops-self-training
-
-      - name: Build and push
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: ./Dockerfile
-          push: ${{ github.event_name != 'pull_request' }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          annotations: ${{ steps.meta.outputs.annotations }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+  build-image:
+    name: Push image
+    needs: [changes, test, warm-image]
+    # Waits for warm-image (cache hits), but a failed warm-up only makes it slower.
+    if: >-
+      !cancelled() &&
+      needs.changes.outputs.app == 'true' &&
+      needs.test.result == 'success'
+    uses: ./.github/workflows/build-image.yml
+    with:
+      push: true
+      extra-tags: |
+        type=raw,value=latest,enable={{is_default_branch}}
+        type=ref,event=branch
+    permissions:
+      contents: read
+      packages: write
