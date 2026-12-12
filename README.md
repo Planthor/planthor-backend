@@ -514,7 +514,7 @@ waits for **approval** on the `production` GitHub environment.
 | Image | `ghcr.io/devops-self-training/planthor-backend` (private GHCR) |
 | Cluster | Talos on Proxmox, namespace `planthor-backend` (Pod Security `restricted`) |
 | GitOps | Argo CD app `planthor-backend`, project `planthor`, path `deploy/k8s/overlays/homelab` |
-| Ingress | `planthor-api.honle.fun` (ingress-nginx) |
+| Ingress | `backend-api.planthor.space` (ingress-nginx; legacy `planthor-api.honle.fun` during cutover) |
 | Health | `/v1/healthz` on port 8080 (liveness, readiness, startup probes) |
 | Metrics | Prometheus `/metrics` on port 9464, scraped via `ServiceMonitor`; Grafana dashboard ConfigMap |
 | Secrets | Never in git; created in-cluster by `deploy/k8s/scripts/create-secrets.sh` from `production` environment secrets |

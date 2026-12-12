@@ -47,7 +47,7 @@ jobs:
     runs-on: homelab-runner
     environment:
       name: production
-      url: https://planthor-api.honle.fun/v1/healthz
+      url: https://backend-api.planthor.space/v1/healthz
     permissions:
       contents: read
       packages: read # check that the release image exists in GHCR

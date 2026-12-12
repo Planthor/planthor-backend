@@ -7,7 +7,7 @@ infrastructure and the homelab Kubernetes deployment (Talos on Proxmox, Argo CD)
 |---|---|
 | Namespace | `planthor-backend` (Pod Security: `restricted`) |
 | Image | `ghcr.io/devops-self-training/planthor-backend` (private, pulled with `ghcr-pull-secret`) |
-| Ingress | `planthor-api.honle.fun` → ingress-nginx (MetalLB `192.168.1.250`) |
+| Ingress | `backend-api.planthor.space` (legacy `planthor-api.honle.fun` during cutover) → ingress-nginx (MetalLB `192.168.1.250`) |
 | Argo CD app | `planthor-backend` (project `planthor`, path `deploy/k8s/overlays/homelab`, revision = release tag `vX.Y.Z`) |
 | Avatar storage | In-cluster MinIO, bucket `planthor-avatars` |
 | Quartz job store | In-cluster PostgreSQL 16 `quartz-postgres` (StatefulSet, Longhorn 5Gi) |
@@ -95,7 +95,7 @@ Settings are passed to the app as environment variables (`Section__Key` form).
 | `Storage__S3__ServiceUrl` | `http://minio.minio.svc.cluster.local:9000` (uploads, in-cluster) |
 | `Storage__S3__PublicBaseUrl` | `http://s3.honle.fun` (URLs returned to clients) |
 | `Storage__S3__BucketName` | `planthor-avatars` |
-| `Strava__RedirectUri` | `https://planthor-api.honle.fun/v1/strava/callback` |
+| `Strava__RedirectUri` | `https://backend-api.planthor.space/v1/strava/callback` |
 
 **Secret.** These go in the `planthor-backend-secrets` Secret, which is never committed. It is
 created by `k8s/scripts/create-secrets.sh` from GitHub secrets:

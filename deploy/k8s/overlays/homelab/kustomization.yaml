@@ -8,7 +8,7 @@ resources:
   - namespace.yaml
   - ../../base
   - configmap.yaml   # Keycloak URL, MinIO endpoints, Strava redirect
-  - ingress.yaml     # planthor-api.honle.fun
+  - ingress.yaml     # backend-api.planthor.space (+ legacy planthor-api.honle.fun)
   - servicemonitor.yaml  # Prometheus scrape (kube-prometheus-stack in `monitoring`)
 images:
   - name: ghcr.io/devops-self-training/planthor-backend

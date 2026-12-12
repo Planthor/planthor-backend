@@ -11,6 +11,19 @@ metadata:
 spec:
   ingressClassName: nginx
   rules:
+    # Primary host. Cloudflare terminates TLS in front of ingress-nginx.
+    - host: backend-api.planthor.space
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: planthor-backend
+                port:
+                  name: http
+    # Legacy host, kept during the domain cutover. Remove once clients,
+    # Strava and DNS all use backend-api.planthor.space.
     - host: planthor-api.honle.fun
       http:
         paths:

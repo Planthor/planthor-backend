@@ -28,7 +28,7 @@ data:
   Storage__S3__Region: "us-east-1"
   Storage__S3__ForcePathStyle: "true"
 
-  Strava__RedirectUri: "https://planthor-api.honle.fun/v1/strava/callback"
+  Strava__RedirectUri: "https://backend-api.planthor.space/v1/strava/callback"
   Strava__FrontendSuccessUrl: "planthor://callback?status=success"
   Strava__FrontendErrorUrl: "planthor://callback"
   Strava__Scopes: "activity:read_all,profile:read_all"
