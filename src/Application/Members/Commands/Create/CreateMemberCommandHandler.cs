@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Threading;
 using System.Threading.Tasks;
 using Application.Shared;
@@ -10,11 +10,12 @@ namespace Application.Members.Commands.Create;
 /// <summary>
 /// Handles the creation of a new member.
 /// </summary>
-public class CreateMemberCommandHandler(
+public sealed class CreateMemberCommandHandler(
     IMemberRepository memberRepository,
     IClock clock) : ICommandHandler<CreateMemberCommand, Guid>
 {
 
+    /// <inheritdoc />
     public Task<Guid> Handle(CreateMemberCommand request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -25,6 +26,10 @@ public class CreateMemberCommandHandler(
 
     private async Task<Guid> HandleAsync(CreateMemberCommand request, CancellationToken cancellationToken)
     {
+        var existing = await memberRepository.GetByIdentifyNameAsync(request.IdentifyName, cancellationToken);
+        if (existing is not null){
+            return existing.Id;
+        }
         var member = Member.Create(
             request.IdentifyName,
             request.FirstName,
@@ -32,6 +37,7 @@ public class CreateMemberCommandHandler(
             request.LastName,
             request.Description ?? string.Empty,
             request.PreferredTimezone,
+            request.AutoLinkUserAdapterToPlan,
             clock);
 
         await memberRepository.AddAsync(member, cancellationToken);

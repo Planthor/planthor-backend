@@ -5,7 +5,7 @@ namespace Application.Members.Queries.CheckExists;
 /// <summary>
 /// Validator for the <see cref="CheckMemberExistsQuery"/>.
 /// </summary>
-public class CheckMemberExistsQueryValidator : AbstractValidator<CheckMemberExistsQuery>
+public sealed class CheckMemberExistsQueryValidator : AbstractValidator<CheckMemberExistsQuery>
 {
     /// <summary>
     /// Initializes a new instance of the <see cref="CheckMemberExistsQueryValidator"/> class.
@@ -13,6 +13,6 @@ public class CheckMemberExistsQueryValidator : AbstractValidator<CheckMemberExis
     public CheckMemberExistsQueryValidator()
     {
         RuleFor(x => x.IdentifyName)
-            .NotEmpty().WithMessage("IdentifyName is required.");
+            .NotEmpty().WithErrorCode("error_identity_name_required");
     }
 }

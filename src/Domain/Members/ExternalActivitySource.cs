@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using Domain.Shared;
 
 namespace Domain.Members;
@@ -16,16 +16,19 @@ namespace Domain.Members;
 /// </param>
 public sealed class ExternalActivitySource(ExternalProvider provider, string externalActivityId) : ValueObject
 {
+    // Required by EF Core
+    private ExternalActivitySource() : this(default!, default!) { }
+
     /// <summary>
     /// Gets the external provider that produced this activity.
     /// </summary>
-    public ExternalProvider Provider { get; } = provider;
+    public ExternalProvider Provider { get; private set; } = provider;
 
     /// <summary>
     /// Gets the unique activity identifier on the external platform.
     /// </summary>
     /// <example>1234567890 (Strava activity ID), abc123def (GitHub commit SHA)</example>
-    public string ExternalActivityId { get; } = externalActivityId;
+    public string ExternalActivityId { get; private set; } = externalActivityId;
 
     /// <inheritdoc/>
     protected override IEnumerable<object> EqualityComponents

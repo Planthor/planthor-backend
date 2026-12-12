@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-
 import '../auth/auth_notifier.dart';
 import 'home_notifier.dart';
 
@@ -21,8 +20,7 @@ class HomeScreen extends ConsumerWidget {
           IconButton(
             icon: const Icon(Icons.logout),
             tooltip: 'Logout',
-            onPressed: () =>
-                ref.read(authProvider.notifier).logout(),
+            onPressed: () => ref.read(authProvider.notifier).logout(),
           ),
         ],
       ),
@@ -159,13 +157,16 @@ class HomeScreen extends ConsumerWidget {
             ),
             const SizedBox(height: 16),
 
-            // Call API button
+            // Members API
+            Text(
+              'Members API',
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 8),
             FilledButton.icon(
               onPressed: homeState is AsyncLoading
                   ? null
-                  : () => ref
-                      .read(homeProvider.notifier)
-                      .callProtectedApi(),
+                  : () => ref.read(homeProvider.notifier).callProtectedApi(),
               icon: homeState is AsyncLoading
                   ? const SizedBox(
                       width: 20,
@@ -180,13 +181,178 @@ class HomeScreen extends ConsumerWidget {
             ),
             const SizedBox(height: 16),
 
+            // Plans API
+            Text(
+              'Personal Plans API',
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              onPressed: homeState is AsyncLoading
+                  ? null
+                  : () => ref.read(homeProvider.notifier).getPersonalPlans(),
+              icon: homeState is AsyncLoading
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Icon(Icons.list),
+              label: const Text('Get Personal Plans (GET)'),
+            ),
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              onPressed: homeState is AsyncLoading
+                  ? null
+                  : () => ref.read(homeProvider.notifier).createPersonalPlan(),
+              icon: homeState is AsyncLoading
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Icon(Icons.add_task),
+              label: const Text('Create Personal Plan (POST)'),
+            ),
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              onPressed: homeState is AsyncLoading
+                  ? null
+                  : () => _showCancelPersonalPlanDialog(context, ref),
+              icon: homeState is AsyncLoading
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Icon(Icons.cancel),
+              style: FilledButton.styleFrom(
+                backgroundColor: Theme.of(context).colorScheme.error,
+              ),
+              label: const Text('Cancel Personal Plan (POST)'),
+            ),
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              onPressed: homeState is AsyncLoading
+                  ? null
+                  : () => _showActivatePersonalPlanDialog(context, ref),
+              icon: homeState is AsyncLoading
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Icon(Icons.play_arrow),
+              style: FilledButton.styleFrom(
+                backgroundColor: Colors.green, // Just a specific color for 'activate'
+              ),
+              label: const Text('Activate Personal Plan (POST)'),
+            ),
+            const SizedBox(height: 16),
+
+            // Activity Logs API
+            Text(
+              'Activity Logs API',
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              onPressed: homeState is AsyncLoading
+                  ? null
+                  : () => _showCreateActivityLogDialog(context, ref),
+              icon: homeState is AsyncLoading
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Icon(Icons.add_chart),
+              label: const Text('Create Activity Log (POST)'),
+            ),
+            const SizedBox(height: 16),
+
+            // External Connections API
+            Text(
+              'External Connections API',
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              onPressed: homeState is AsyncLoading
+                  ? null
+                  : () => ref.read(homeProvider.notifier).getExternalConnections(),
+              icon: homeState is AsyncLoading
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Icon(Icons.link),
+              label: const Text('Get External Connections (GET)'),
+            ),
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              onPressed: homeState is AsyncLoading
+                  ? null
+                  : () => ref.read(homeProvider.notifier).getStravaAuthorizeUrl(),
+              icon: homeState is AsyncLoading
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Icon(Icons.login),
+              label: const Text('Get Strava Authorize URL (GET)'),
+            ),
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              onPressed: homeState is AsyncLoading
+                  ? null
+                  : () => ref.read(homeProvider.notifier).disconnectStrava(),
+              icon: homeState is AsyncLoading
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Icon(Icons.link_off),
+              style: FilledButton.styleFrom(
+                backgroundColor: Theme.of(context).colorScheme.error,
+              ),
+              label: const Text('Disconnect Strava (DELETE)'),
+            ),
+            const SizedBox(height: 16),
+
             // API response
             Card(
               child: Padding(
                 padding: const EdgeInsets.all(16),
                 child: homeState.when(
-                  loading: () =>
-                      const Center(child: CircularProgressIndicator()),
+                  loading: () => const Center(child: CircularProgressIndicator()),
                   error: (e, _) => SelectableText(
                     'Error: $e',
                     style: TextStyle(
@@ -204,6 +370,133 @@ class HomeScreen extends ConsumerWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  void _showCreateActivityLogDialog(BuildContext context, WidgetRef ref) {
+    final planIdController = TextEditingController();
+    final valueController = TextEditingController(text: '10.0');
+    final dateController = TextEditingController(text: DateTime.now().toIso8601String().split('T')[0]);
+
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Create Activity Log'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: planIdController,
+              decoration: const InputDecoration(labelText: 'Plan ID (UUID)'),
+            ),
+            TextField(
+              controller: valueController,
+              decoration: const InputDecoration(labelText: 'Value'),
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            ),
+            TextField(
+              controller: dateController,
+              decoration: const InputDecoration(labelText: 'Date (YYYY-MM-DD)'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final planId = planIdController.text;
+              final value = double.tryParse(valueController.text) ?? 0.0;
+              final date = dateController.text;
+              if (planId.isNotEmpty) {
+                ref.read(homeProvider.notifier).createActivityLog(planId, value, date);
+                Navigator.pop(context);
+              }
+            },
+            child: const Text('Submit'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showCancelPersonalPlanDialog(BuildContext context, WidgetRef ref) {
+    final planIdController = TextEditingController();
+
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Cancel Personal Plan'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: planIdController,
+              decoration: const InputDecoration(labelText: 'Plan ID (UUID)'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Close'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final planId = planIdController.text;
+              if (planId.isNotEmpty) {
+                ref.read(homeProvider.notifier).cancelPersonalPlan(planId);
+                Navigator.pop(context);
+              }
+            },
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(context).colorScheme.error,
+            ),
+            child: const Text('Cancel Plan'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showActivatePersonalPlanDialog(BuildContext context, WidgetRef ref) {
+    final planIdController = TextEditingController();
+
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Activate Personal Plan'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: planIdController,
+              decoration: const InputDecoration(labelText: 'Plan ID (UUID)'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Close'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final planId = planIdController.text;
+              if (planId.isNotEmpty) {
+                ref.read(homeProvider.notifier).activatePersonalPlan(planId);
+                Navigator.pop(context);
+              }
+            },
+            style: FilledButton.styleFrom(
+              backgroundColor: Colors.green,
+            ),
+            child: const Text('Activate Plan'),
+          ),
+        ],
       ),
     );
   }
@@ -244,13 +537,16 @@ class _TokenRow extends StatelessWidget {
                   icon: const Icon(Icons.copy, size: 16),
                   tooltip: 'Copy $label',
                   onPressed: () {
-                    Clipboard.setData(ClipboardData(text: value!));
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text('$label copied to clipboard'),
-                        duration: const Duration(seconds: 2),
-                      ),
-                    );
+                    final val = value;
+                    if (val != null) {
+                      Clipboard.setData(ClipboardData(text: val));
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text('$label copied to clipboard'),
+                          duration: const Duration(seconds: 2),
+                        ),
+                      );
+                    }
                   },
                 ),
               ),

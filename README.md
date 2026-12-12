@@ -7,6 +7,10 @@
 [![Coverage](https://sonarcloud.io/api/project_badges/measure?project=Planthor_PlanthorWebApi&metric=coverage)](https://sonarcloud.io/summary/new_code?id=Planthor_PlanthorWebApi)
 [![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=Planthor_PlanthorWebApi&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=Planthor_PlanthorWebApi)
 
+> Product requirements, system architecture, roadmaps, and ADRs are maintained in
+> the canonical [Planthor Wiki](https://github.com/Planthor/planthor-documentation/wiki).
+> This README is authoritative for backend setup and implementation workflows.
+
 ## 📋 Table of Contents
 
 - [About Planthor](#about-planthor)
@@ -39,7 +43,7 @@
 - **Real-time Webhooks** — Receive real-time notifications from external services (e.g., Strava activity events)
 - **JWT Authentication** — Secure API access with token-based authentication via Keycloak
 
-For more features, see [Planthor Wiki - Features](https://github.com/Planthor/planthor-documentation/wiki/Features).
+For accepted features and requirements, see [Planthor Wiki — Features](https://github.com/Planthor/planthor-documentation/wiki/Features) and [Use cases](https://github.com/Planthor/planthor-documentation/wiki/Use-Case).
 
 ---
 
@@ -50,21 +54,22 @@ Planthor follows a **Clean Architecture** pattern with clear separation of conce
 ### Architecture Layers
 
 | Layer | Responsibility | Location |
-|-------|---|---|
+| ------- | --- | --- |
 | **API** | HTTP controllers, request/response handling, JWT authentication | `src/Api/Controllers/` |
 | **Application** | Business logic using CQRS pattern (Commands/Queries via MediatR) | `src/Application/` |
 | **Domain** | Core entities, domain events, value objects, business rules | `src/Domain/` |
-| **Infrastructure** | Data persistence (MongoDB), repositories, external service clients | `src/Infrastructure/` |
+| **Infrastructure** | MongoDB repositories, Quartz PostgreSQL persistence, external service clients | `src/Infrastructure/` |
 | **Adapters** | Third-party integrations (Strava, Facebook, activity sync) | `src/Adapters/` |
 
 ### Technology Stack
 
 | Component | Technology |
-|---|---|
+| --- | --- |
 | **Framework** | .NET 10 with ASP.NET Core |
-| **Database** | MongoDB 8.2 |
+| **Database** | MongoDB 8.2 with ReplicaSet |
 | **Authentication** | Keycloak 26.5 + JWT |
 | **Identity DB** | PostgreSQL 16 |
+| **Background Jobs** | Quartz.NET with a dedicated PostgreSQL 16 persistent store |
 | **Patterns** | CQRS (MediatR), Clean Architecture, Domain-Driven Design |
 | **Logging** | Serilog (structured logging) |
 | **API Documentation** | OpenAPI 3.0 + Scalar UI |
@@ -77,16 +82,17 @@ src/
 ├── Api/                    # REST API controllers (v1 endpoints)
 ├── Application/            # CQRS commands, queries, DTOs
 ├── Domain/                 # Core domain entities & business logic
-├── Infrastructure/         # MongoDB, repositories, services
+├── Infrastructure/         # MongoDB repositories, Quartz persistence, services
 └── Adapters/               # External integrations (Strava, Facebook)
 
 tests/
 ├── UnitTests/              # Domain & Application layer tests
-└── IntegrationTests/       # API integration tests
+└── ApiTests/               # API tests with MongoDB and PostgreSQL Testcontainers
 
 infrastructure/
 ├── compose.yaml            # Docker Compose services
-└── keycloak/realms/        # Keycloak realm configuration
+├── keycloak/realms/         # Keycloak realm configuration
+└── quartz/                 # Quartz PostgreSQL initialization schema
 ```
 
 ---
@@ -104,7 +110,6 @@ infrastructure/
 
 - **MongoDB Compass** — GUI for MongoDB administration
 - **pgAdmin Web UI** — Included in Docker Compose (port 5050)
-- **Mongo Express Web UI** — Included in Docker Compose (port 8081)
 
 ---
 
@@ -113,77 +118,49 @@ infrastructure/
 ### Clone the Repository
 
 ```bash
-git clone https://github.com/Planthor/PlanthorWebApi.git
-cd PlanthorWebApi
+git clone https://github.com/Planthor/planthor-backend.git
+cd planthor-backend
 ```
-
-### Windows
 
 #### Step 1: Start Infrastructure Services
 
-Open **PowerShell** and navigate to the project directory:
+Open **PowerShell** or **Bash** and navigate to the project directory:
 
 ```powershell
-cd .\infrastructure\
-docker compose up --build -d
-cd ..
+az login
+./start-infra.sh
 ```
 
 This starts:
+
 - **MongoDB** (port 27017)
-- **Mongo Express** (port 8081) — database UI
 - **Keycloak** (port 8180) — authentication server
 - **PostgreSQL** (port 5432) — Keycloak database
+- **Quartz PostgreSQL** (port 5433) — persistent background jobs and triggers
 - **pgAdmin** (port 5050) — PostgreSQL UI
 
-#### Step 2: Set MongoDB Connection String
+#### Step 2: Set Dotnet Secret to replace appsetting.json value
 
 In PowerShell, set the connection string environment variable:
 
 ```powershell
-$env:ConnectionStrings__PlanthorDbContext = "mongodb://admin:Planthor_123@localhost:27017/"
+dotnet user-secrets init
+dotnet user-secrets set "Storage:Azure:ConnectionString" "[INPUT Azure Primary Url]"
+dotnet user-secrets set "MediatR:LicenseKey" "[INPUT License Key for MediatR]"
 ```
+
+Please do not push User Secret in .csproj
+
+Quartz requires `ConnectionStrings:Quartz` in every environment. The checked-in
+[Development settings](src/Api/appsettings.Development.json) include the connection
+for the default Compose service at `localhost:5433`. If you override Compose's
+`QUARTZ_DB_*` values, also update the API connection string. Missing, empty, or
+whitespace values cause startup to fail; there is no in-memory fallback.
+See the [Quartz PostgreSQL setup guide](infrastructure/README.md#quartz-postgresql).
 
 #### Step 3: Build & Run the Application
 
 ```powershell
-dotnet build
-dotnet run --project src/Api/Api.csproj
-```
-
-The API will start at `https://localhost:5001`. You'll see:
-```
-The app started.
-```
-
-#### Step 4: Access the API
-
-- **Scalar UI (API Docs):** `https://localhost:5001/scalar/v1` *(development only)*
-- **OpenAPI JSON:** `https://localhost:5001/openapi/v1.json`
-
----
-
-### macOS & Linux
-
-#### Step 1: Start Infrastructure Services
-
-Open your terminal and navigate to the project directory:
-
-```bash
-cd infrastructure/
-docker compose up --build -d
-cd ..
-```
-
-#### Step 2: Set MongoDB Connection String
-
-```bash
-export ConnectionStrings__PlanthorDbContext="mongodb://admin:Planthor_123@localhost:27017/"
-```
-
-#### Step 3: Build & Run the Application
-
-```bash
 dotnet build
 dotnet run --project src/Api/Api.csproj
 ```
@@ -192,10 +169,8 @@ The API will start at `https://localhost:5001`.
 
 #### Step 4: Access the API
 
-- **Scalar UI (API Docs):** `https://localhost:5001/scalar/v1`
+- **Scalar UI (API Docs):** `https://localhost:5001/scalar/v1` *(development only)*
 - **OpenAPI JSON:** `https://localhost:5001/openapi/v1.json`
-
----
 
 ## Running the Application
 
@@ -207,6 +182,7 @@ For rapid development iterations with automatic reloading on file changes:
 
 ```powershell
 $env:ConnectionStrings__PlanthorDbContext = "mongodb://admin:Planthor_123@localhost:27017/"
+$env:ConnectionStrings__Quartz = "Host=localhost;Port=5433;Database=quartz;Username=quartz;Password=Planthor_Quartz_123"
 dotnet watch run --project src/Api/Api.csproj
 ```
 
@@ -214,6 +190,7 @@ dotnet watch run --project src/Api/Api.csproj
 
 ```bash
 export ConnectionStrings__PlanthorDbContext="mongodb://admin:Planthor_123@localhost:27017/"
+export ConnectionStrings__Quartz="Host=localhost;Port=5433;Database=quartz;Username=quartz;Password=Planthor_Quartz_123"
 dotnet watch run --project src/Api/Api.csproj
 ```
 
@@ -231,11 +208,22 @@ dotnet out/PlanthorBackend.dll
 The application is designed to be cloud-native and can be fully configured via environment variables. This is the recommended approach for production deployments.
 
 | Variable | Description | Example |
-|---|---|---|
+| --- | --- | --- |
 | `ConnectionStrings__PlanthorDbContext` | MongoDB connection string | `mongodb://admin:pass@localhost:27017/` |
-| `Authentication__Authority` | Keycloak Issuer URL | `https://auth.example.com/realms/planthor-realm` |
-| `Authentication__Audience` | Token Audience | `planthor-backend` |
-| `Authentication__RequireHttpsMetadata` | Require HTTPS for metadata | `true` (prod), `false` (dev) |
+| `ConnectionStrings__Quartz` | Required Quartz PostgreSQL connection string | `Host=localhost;Port=5433;Database=quartz;Username=quartz;Password=Planthor_Quartz_123` (local Compose defaults only) |
+| `Authentication__Keycloak__Authority` | Keycloak issuer URL | `https://auth.example.com/realms/planthor-realm` |
+| `Authentication__Keycloak__Audience` | Token audience | `planthor-backend` |
+| `Authentication__Keycloak__RequireHttpsMetadata` | Require HTTPS for metadata | `true` (prod), `false` (dev) |
+| `Storage__Provider` | Avatar storage provider | `Google` (Cloud Run), `Azure` (local default) |
+| `Storage__Gcs__BucketName` | Google Cloud Storage avatar bucket | `planthor-prod-avatars` |
+| `Strava__ClientId` | Strava application client ID | `123456` |
+| `Strava__ClientSecret` | Strava application client secret | Secret Manager reference |
+| `Strava__RedirectUri` | Strava OAuth callback URL | `https://api.example.com/v1/strava/callback` |
+| `Strava__FrontendSuccessUrl` | Client redirect after successful connection | `https://app.example.com/settings/connections?status=success` |
+| `Strava__FrontendErrorUrl` | Client redirect after failed connection | `https://app.example.com/settings/connections?status=error` |
+| `Strava__WebhookVerifyToken` | Strava webhook verification token | Secret Manager reference |
+| `Strava__StateEncryptionKey` | Base64-encoded 32-byte OAuth state encryption key | Secret Manager reference |
+| `Strava__Scopes` | Strava OAuth scopes | `activity:read_all,profile:read_all` |
 | `ASPNETCORE_ENVIRONMENT` | Application Environment | `Production`, `Development` |
 | `ASPNETCORE_URLS` | Binding URLs | `http://+:8080` |
 
@@ -263,10 +251,17 @@ curl -H "Authorization: Bearer <your-jwt-token>" https://localhost:5001/v1/membe
 
 #### Personal Plans
 
-- `GET /v1/members/{memberId}/personalplans` — List member's training plans
-- `POST /v1/members/{memberId}/personalplans` — Create new training plan
-- `GET /v1/members/{memberId}/personalplans/{planId}` — Get specific plan
-- `PUT /v1/members/{memberId}/personalplans/{planId}` — Update training plan
+- `GET /v1/members/{memberId}/personal-plans` — List member's training plans
+- `POST /v1/members/{memberId}/personal-plans` — Create new training plan
+- `GET /v1/members/{memberId}/personal-plans/{planId}` — Get specific plan
+- `PUT /v1/members/{memberId}/personal-plans/{planId}` — Update training plan
+- `POST /v1/members/{memberId}/personal-plans/{planId}:cancel` — Cancel training plan
+- `POST /v1/members/{memberId}/personal-plans/{planId}:activate` — Activate training plan
+
+#### Sport Types
+
+- `GET /v1/sport-types` — List supported Planthor sport types (e.g. ALL, RUN, WALK, HIKE, RIDE, SWIM)
+- [Strava sport-type normalization](src/Adapters/Strava/README.md#sport-type-normalization) — Provider mappings, wildcard semantics, and unsupported activity behavior
 
 ### Interactive API Documentation
 
@@ -290,6 +285,10 @@ curl -H "Authorization: Bearer <your-jwt-token>" https://localhost:5001/v1/membe
 
 Run the complete test suite with code coverage:
 
+Docker must be running. API tests create isolated MongoDB and PostgreSQL containers
+and initialize Quartz with the same schema used by Compose. They do not require
+the local Compose services. See [API test setup](tests/ApiTests/README.md#quartz-persistence-tests).
+
 ```bash
 dotnet test --results-directory ./tests/CodeCoverageResults --collect:"XPlat Code Coverage;Format=lcov,opencover"
 ```
@@ -299,7 +298,7 @@ dotnet test --results-directory ./tests/CodeCoverageResults --collect:"XPlat Cod
 - **UnitTests/** — Domain & Application layer tests (fast, isolated)
   - `Domain.Tests/` — Domain entity and business logic tests
   - `Application.Tests/` — CQRS command/query handler tests
-- **IntegrationTests/Api.Tests/** — Full API integration tests (slower, end-to-end)
+- **ApiTests/Api.Tests/** — Full API tests, including Quartz startup and PostgreSQL persistence
 
 ### Code Coverage Report
 
@@ -319,14 +318,22 @@ The Strava adapter syncs activities and processes webhook events in real-time.
 **Local Development Note:** Strava webhooks require a publicly accessible URL. For localhost development:
 
 1. Use **Cloudflare Tunnel** to expose your local API:
+
    ```bash
    cloudflared tunnel run --url http://localhost:5001
    ```
 
 2. Register the tunnel URL with Strava as the webhook callback:
-   ```
-   https://<tunnel-id>.trycloudflare.com/v1/webhooks/strava
-   ```
+   `https://<tunnel-id>.trycloudflare.com/v1/webhooks/strava`
+
+#### Authentication Architecture (BFF Pattern)
+
+To ensure high security and cross-platform reusability, Planthor uses a **Backend-For-Frontend (BFF)** pattern for all third-party OAuth connections (Strava, Facebook, etc.).
+
+Mobile and Web clients **must not** initiate the Strava OAuth flow directly (e.g., no PKCE from the client). Instead:
+1. **Initiate:** The client calls `GET /v1/Strava/authorize` to retrieve a secure, state-protected authorization URL.
+2. **Authorize:** The client opens this URL in a secure web view (e.g., `ASWebAuthenticationSession` on iOS).
+3. **Callback:** The backend handles the Strava callback at `/v1/Strava/callback`, securely exchanges the token using the `client_secret`, saves the connection in the database, and redirects control back to the client via a deep link.
 
 ### Facebook Integration
 
@@ -356,6 +363,7 @@ Run the container using environment variables. You can pass them directly or use
 docker run -d \
   --name planthor-api \
   -e ConnectionStrings__PlanthorDbContext="mongodb://admin:Planthor_123@mongodb:27017/" \
+  -e ConnectionStrings__Quartz="Host=<postgres-host>;Port=5432;Database=quartz;Username=<user>;Password=<password>" \
   -e Authentication__Authority="https://auth.example.com/realms/planthor-realm" \
   -e Authentication__Audience="planthor-backend" \
   -e Authentication__RequireHttpsMetadata="true" \
@@ -370,6 +378,12 @@ docker run -d \
   planthor-backend:latest
 ```
 
+Replace the PostgreSQL placeholders with a database reachable from the container
+and provision the Quartz schema before starting the API. When attaching the API
+to the Compose `app_network`, use `quartz-postgres:5432`; `localhost:5433` is for
+an API running on the host. An `--env-file` deployment must also supply
+`ConnectionStrings__Quartz`. See [connection settings](infrastructure/README.md#connection-settings).
+
 ### Cloud Service Configuration
 
 To use hosted cloud services instead of local Docker services:
@@ -383,10 +397,49 @@ $env:ConnectionStrings__PlanthorDbContext = "mongodb+srv://username:password@clu
 #### Keycloak (e.g., Keycloak Cloud or self-hosted)
 
 ```powershell
-$env:Authentication__Authority = "https://auth.youromain.com/realms/planthor-realm"
-$env:Authentication__Audience = "planthor-backend"
-$env:Authentication__RequireHttpsMetadata = "true"
+$env:Authentication__Keycloak__Authority = "https://auth.yourdomain.com/realms/planthor-realm"
+$env:Authentication__Keycloak__Audience = "planthor-backend"
+$env:Authentication__Keycloak__RequireHttpsMetadata = "true"
 ```
+
+#### Google Cloud Run and Cloud Storage
+
+For Cloud Run, configure Google as the avatar storage provider and supply the production bucket name:
+
+```powershell
+$env:Storage__Provider = "Google"
+$env:Storage__Gcs__BucketName = "planthor-prod-avatars"
+```
+
+Do not set `GOOGLE_APPLICATION_CREDENTIALS` or store a Google service-account JSON key in an application environment file. Cloud Run obtains Application Default Credentials from its assigned runtime service account. Grant that service account the `roles/storage.objectUser` role on the avatar bucket so the API can upload and delete avatar objects.
+
+#### Manual Cloud Run deployment
+
+The **Deploy to Cloud Run** workflow can be started from the repository's **Actions** tab. Select the Cloud Run service and the Artifact Registry image tag to deploy (`latest` by default). It deploys images from:
+
+```text
+<GOOGLE_REGION>-docker.pkg.dev/<GOOGLE_PROJECT>/planthor-backend/planthor-backend:<image_tag>
+```
+
+Configure these repository secrets before running it:
+
+| Secret | Description |
+| --- | --- |
+| `GOOGLE_CREDENTIALS` | JSON key for a deployment service account |
+| `GOOGLE_PROJECT` | Google Cloud project ID |
+| `GOOGLE_REGION` | Artifact Registry and Cloud Run region |
+
+The deployment service account needs permission to deploy Cloud Run revisions (`roles/run.admin`) and permission to act as the Cloud Run runtime service account (`roles/iam.serviceAccountUser`).
+
+#### Container image publishing
+
+Pushes to `main` and version tags publish the backend image to Artifact Registry, Docker Hub (`planthordev/planthor-backend`), and GitHub Container Registry (`ghcr.io/planthor/webapi`). Configure the `DOCKERHUB_TOKEN` repository secret with a Docker Hub access token that can push to `planthordev/planthor-backend`. Publishing to GHCR uses the workflow's `GITHUB_TOKEN` and requires the `packages: write` permission already configured in the workflow.
+
+#### Strava
+
+Configure the non-secret Strava values as Cloud Run environment variables: `Strava__ClientId`, `Strava__RedirectUri`, `Strava__FrontendSuccessUrl`, `Strava__FrontendErrorUrl`, and optionally `Strava__Scopes`.
+
+Create Secret Manager secrets for `Strava__ClientSecret`, `Strava__WebhookVerifyToken`, and `Strava__StateEncryptionKey`, then inject them into Cloud Run using those exact environment-variable names. Generate the state encryption key with `openssl rand -base64 32`. Never commit these values or place production values in `.env.example`.
 
 ### Environment-Specific Configuration
 
@@ -434,6 +487,7 @@ sudo apt install ca-certificates libc6 libgcc-s1 libicu74 liblttng-ust1 libssl3 
 ### Development Workflow
 
 1. **Create a feature branch:**
+
    ```bash
    git checkout -b feature/my-feature
    ```
@@ -448,6 +502,7 @@ sudo apt install ca-certificates libc6 libgcc-s1 libicu74 liblttng-ust1 libssl3 
 4. **Write integration tests** for API endpoints
 
 5. **Run tests locally:**
+
    ```bash
    dotnet test
    ```
@@ -482,11 +537,21 @@ dotnet watch run
 
 ## Troubleshooting
 
+### Quartz Startup or Persistence Failure
+
+`ConnectionStrings:Quartz is required` means the API has no usable PostgreSQL
+connection string. Check JSON settings and environment overrides, then restart
+the API. The default host endpoint is `localhost:5433`; containers on the Compose
+network use `quartz-postgres:5432`. See the
+[Quartz troubleshooting guide](infrastructure/README.md#troubleshooting) for
+schema checks and why completed triggers may no longer have rows.
+
 ### MongoDB Connection Failed
 
 **Error:** `Unable to connect to MongoDB`
 
 **Solution:**
+
 1. Verify Docker containers are running: `docker ps`
 2. Check MongoDB is healthy: `docker logs mongodb`
 3. Verify connection string: `ConnectionStrings__PlanthorDbContext`
@@ -497,6 +562,7 @@ dotnet watch run
 **Error:** `Invalid Authority or Audience`
 
 **Solution:**
+
 1. Verify Keycloak is running: `http://localhost:8180`
 2. Check realm configuration: `infrastructure/keycloak/realms/planthor-realm.json`
 3. Ensure `Authentication:Authority` and `Authentication:Audience` are correct
@@ -507,6 +573,7 @@ dotnet watch run
 **Error:** `Webhook callback not responding`
 
 **Solution:**
+
 1. Localhost is not publicly accessible; use Cloudflare Tunnel
 2. Verify tunnel is running: `cloudflared tunnel run --url http://localhost:5001`
 3. Register tunnel URL with Strava webhook configuration
@@ -517,13 +584,16 @@ dotnet watch run
 **Error:** `Address already in use`
 
 **Solution:**
+
 1. Find process using the port (Windows):
+
    ```powershell
    netstat -ano | findstr :5001
    taskkill /PID <pid> /F
    ```
 
 2. macOS/Linux:
+
    ```bash
    lsof -i :5001
    kill -9 <pid>
@@ -537,7 +607,7 @@ dotnet watch run
 
 ### Documentation
 
-- **[Planthor Wiki](https://github.com/Planthor/planthor-documentation/wiki)** — Feature documentation and architectural decisions
+- **[Planthor Wiki](https://github.com/Planthor/planthor-documentation/wiki)** — Canonical requirements, architecture, roadmaps, and ADRs
 - **[Clean Architecture](https://blog.cleancoder.com/uncle-bob/2012/08/13/the-clean-architecture.html)** — Architectural pattern reference
 - **[CQRS Pattern](https://martinfowler.com/bliki/CQRS.html)** — Command Query Responsibility Segregation
 - **[MediatR Documentation](https://github.com/jbogard/MediatR)** — In-process mediator library

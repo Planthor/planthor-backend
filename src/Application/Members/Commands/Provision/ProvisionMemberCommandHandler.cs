@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Threading;
 using System.Threading.Tasks;
 using Application.Shared;
@@ -7,32 +7,77 @@ using NodaTime;
 
 namespace Application.Members.Commands.Provision;
 
-public class ProvisionMemberCommandHandler(
-    IMemberRepository memberRepository,
-    IClock clock,
-    IBackgroundJobClient backgroundJobClient) : ICommandHandler<ProvisionMemberCommand, Guid>
+/// <summary>
+/// Handles the provisioning of a new member or triggers avatar downloads for existing members.
+/// Implements Just-In-Time (JIT) provisioning logic for users logging in via external providers.
+/// </summary>
+public sealed class ProvisionMemberCommandHandler : ICommandHandler<ProvisionMemberCommand, ProvisionMemberResult>
 {
-    public async Task<Guid> Handle(ProvisionMemberCommand request, CancellationToken cancellationToken)
+    private readonly IMemberRepository _memberRepository;
+    private readonly IClock _clock;
+    private readonly IBackgroundJobClient _backgroundJobClient;
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="ProvisionMemberCommandHandler"/> class.
+    /// </summary>
+    public ProvisionMemberCommandHandler(
+        IMemberRepository memberRepository,
+        IClock clock,
+        IBackgroundJobClient backgroundJobClient)
     {
-        // Reuses Domain logic to ensure consistency
-        var member = Member.Create(
-            request.IdentifyName,
-            request.FirstName,
-            "", // MiddleName
-            request.LastName,
-            "JIT Provisioned",
-            "UTC", // Default timezone
-            clock);
+        ArgumentNullException.ThrowIfNull(memberRepository);
+        ArgumentNullException.ThrowIfNull(clock);
+        ArgumentNullException.ThrowIfNull(backgroundJobClient);
 
+        _memberRepository = memberRepository;
+        _clock = clock;
+        _backgroundJobClient = backgroundJobClient;
+    }
 
-        await memberRepository.AddAsync(member, cancellationToken);
-        await memberRepository.SaveChangesAsync(cancellationToken);
+    /// <inheritdoc />
+    public Task<ProvisionMemberResult> Handle(ProvisionMemberCommand request, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
 
-        if (request.AvatarUrl != null)
+        return Core();
+
+        async Task<ProvisionMemberResult> Core()
         {
-            await backgroundJobClient.EnqueueAvatarDownloadAsync(member.Id, request.AvatarUrl, cancellationToken);
-        }
+            var existing = await _memberRepository.GetByExternalIdentityAsync(ExternalProvider.Keycloak.Id, request.SubjectId, cancellationToken);
 
-        return member.Id;
+            var memberToSave = existing ?? Member.Create(
+                request.IdentifyName,
+                request.FirstName,
+                string.Empty, // Middle name not provided by external sources
+                request.LastName,
+                "JIT Provisioned",
+                "UTC", //default timezone for JIT-provisioned accounts, can be updated by user
+                false,
+                _clock);
+
+            if (existing is null)
+            {
+                memberToSave.ConnectExternalProvider(
+                    ExternalProvider.Keycloak,
+                    ExternalConnectionType.Identity,
+                    request.SubjectId,
+                    [], // empty scopes
+                    _clock);
+
+                await _memberRepository.AddAsync(memberToSave, cancellationToken);
+                await _memberRepository.SaveChangesAsync(cancellationToken);
+            }
+
+            // Always sync identities in the background (idempotent operation).
+            await _backgroundJobClient.EnqueueIdentitySyncAsync(memberToSave.Id, memberToSave.IdentifyName, cancellationToken);
+
+            // Enqueue avatar download if a URL was provided
+            if (request.AvatarUrl is not null && memberToSave.PathAvatar is null)
+            {
+                await _backgroundJobClient.EnqueueAvatarDownloadAsync(memberToSave.Id, request.AvatarUrl, cancellationToken);
+            }
+
+            return new ProvisionMemberResult(memberToSave.Id, memberToSave.IdentifyName);
+        }
     }
 }

@@ -1,13 +1,46 @@
-﻿using Adapters.Abstraction;
+using Application.Interfaces;
+using Microsoft.Extensions.Configuration;
 
 namespace Adapters.Facebook;
 
-public class FacebookProfileAdapter : ISocialProfileAdapter
+/// <summary>
+/// Adapter for interacting with Facebook profile data.
+/// Specifically handles the retrieval of a user's profile picture, 
+/// with a graceful fallback to a configured default avatar if the fetch fails.
+/// </summary>
+public sealed class FacebookProfileAdapter(IHttpClientFactory httpClientFactory, IConfiguration configuration) : ISocialProfileAdapter
 {
-    public string ProviderId => "Facebook";
+    /// <inheritdoc />
+    public string ProviderId => "FACEBOOK";
 
-    public Task<Stream?> GetProfilePictureStreamAsync(string externalPath, CancellationToken cancellationToken)
+    private readonly Uri? _fallbackAvatarUri =
+        configuration["SocialProfile:Facebook:FallbackAvatarUrl"] is { } url ? new Uri(url) : null;
+
+    /// <inheritdoc />
+    public async Task<Stream?> GetProfilePictureStreamAsync(string externalPath, CancellationToken cancellationToken)
     {
-        throw new NotImplementedException();
+        var client = httpClientFactory.CreateClient();
+
+        var response = await client.GetAsync(new Uri(externalPath), cancellationToken);
+        if (response.IsSuccessStatusCode)
+        {
+            return await response.Content.ReadAsStreamAsync(cancellationToken);
+        }
+
+        response.Dispose();
+
+        if (_fallbackAvatarUri is null)
+        {
+            return null;
+        }
+
+        var fallback = await client.GetAsync(_fallbackAvatarUri, cancellationToken);
+        if (fallback.IsSuccessStatusCode)
+        {
+            return await fallback.Content.ReadAsStreamAsync(cancellationToken);
+        }
+
+        fallback.Dispose();
+        return null;
     }
 }

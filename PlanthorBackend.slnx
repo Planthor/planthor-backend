@@ -6,16 +6,18 @@
     <Project Path="src/Infrastructure/Infrastructure.csproj" />
   </Folder>
   <Folder Name="/src/Adapters/">
-    <Project Path="src/Adapters/Abstraction/Adapters.Abstraction.csproj" />
     <Project Path="src/Adapters/Facebook/Adapters.Facebook.csproj" />
     <Project Path="src/Adapters/Strava/Adapters.Strava.csproj" />
   </Folder>
   <Folder Name="/tests/" />
-  <Folder Name="/tests/IntegrationTests/">
-    <Project Path="tests/IntegrationTests/Api.Tests/Api.Tests.csproj" />
+  <Folder Name="/tests/ApiTests/">
+    <Project Path="tests/ApiTests/Api.Tests/Api.Tests.csproj" />
   </Folder>
   <Folder Name="/tests/UnitTests/">
+    <Project Path="tests/UnitTests/Adapters.Tests/Adapters.Tests.csproj" />
+    <Project Path="tests/UnitTests/Api.Tests/Api.Tests.csproj" />
     <Project Path="tests/UnitTests/Application.Tests/Application.Tests.csproj" />
     <Project Path="tests/UnitTests/Domain.Tests/Domain.Tests.csproj" />
+    <Project Path="tests/UnitTests/Infrastructure.Tests/Infrastructure.Tests.csproj" />
   </Folder>
 </Solution>

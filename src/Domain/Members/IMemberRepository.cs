@@ -1,4 +1,4 @@
-﻿﻿using System;
+﻿using System;
 using System.Threading;
 using System.Threading.Tasks;
 using Domain.Shared;
@@ -25,4 +25,27 @@ public interface IMemberRepository : IWriteRepository<Member>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A task that represents the asynchronous operation. The task result contains the member, or null if not found.</returns>
     Task<Member?> GetByIdentifyNameAsync(string identifyName, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Gets a member by their external identity connection.
+    /// </summary>
+    /// <param name="providerId">The external provider ID.</param>
+    /// <param name="externalUserId">The external user ID.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>A task that represents the asynchronous operation. The task result contains the member, or null if not found.</returns>
+    Task<Member?> GetByExternalIdentityAsync(string providerId, string externalUserId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Gets a member with an active external connection of the requested provider and type.
+    /// </summary>
+    /// <param name="providerId">The external provider identifier.</param>
+    /// <param name="connectionTypeId">The external connection type identifier.</param>
+    /// <param name="externalUserId">The user identifier assigned by the provider.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The matching member, or <c>null</c> when no active connection exists.</returns>
+    Task<Member?> GetByActiveExternalConnectionAsync(
+        string providerId,
+        string connectionTypeId,
+        string externalUserId,
+        CancellationToken cancellationToken);
 }

@@ -1,9 +1,16 @@
-﻿using System;
+using System;
+using Adapters.Facebook;
+using Adapters.Strava;
+using Api.ExceptionHandling;
 using Api.Filters;
+using Api.Routing;
 using Application;
+using Application.Interfaces;
 using Infrastructure;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.HttpLogging;
+using Microsoft.AspNetCore.Mvc.ApplicationModels;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -29,38 +36,70 @@ try
 
     builder.Services.AddPlanthorDbContext(
         builder.Configuration.GetConnectionString("PlanthorDbContext")
-            ?? throw new InvalidOperationException("PlanthorDbContext is not set in the configuration file."));
+            ?? throw new InvalidOperationException("PlanthorDbContext is not set in the configuration file."),
+        builder.Configuration);
 
+    builder.Services.AddKeyedScoped<ISocialProfileAdapter, FacebookProfileAdapter>("FACEBOOK");
+    builder.Services.AddStravaAdapter(builder.Configuration);
     builder.Services.AddScoped<MemberSessionFilter>();
     builder.Services.AddApplicationServices(builder.Configuration);
+
+    var keycloakAuthority = builder.Configuration["Authentication:Keycloak:Authority"];
+    if (string.IsNullOrWhiteSpace(keycloakAuthority))
+    {
+        throw new InvalidOperationException("Authentication:Keycloak:Authority is not configured.");
+    }
+
+    var keycloakAudience = builder.Configuration["Authentication:Keycloak:Audience"];
+    if (string.IsNullOrWhiteSpace(keycloakAudience))
+    {
+        throw new InvalidOperationException("Authentication:Keycloak:Audience is not configured.");
+    }
 
     builder.Services
         .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
         .AddJwtBearer(options =>
         {
-            options.Authority = builder.Configuration["Authentication:Keycloak:Authority"] ?? "http://localhost:8180/realms/planthor";
-            options.Audience = builder.Configuration["Authentication:Keycloak:Audience"] ?? "planthor-backend";
-            options.RequireHttpsMetadata = !builder.Environment.IsDevelopment();
+            options.Authority = keycloakAuthority;
+            options.Audience = keycloakAudience;
+            options.RequireHttpsMetadata = builder.Configuration
+                .GetValue("Authentication:Keycloak:RequireHttpsMetadata", !builder.Environment.IsDevelopment());
 
             options.TokenValidationParameters = new TokenValidationParameters
             {
                 ValidateIssuer = true,
-                ValidIssuer = builder.Configuration["Authentication:Keycloak:Authority"] ?? "http://localhost:8180/realms/planthor",
                 ValidateAudience = true,
-                ValidAudience = builder.Configuration["Authentication:Keycloak:Audience"] ?? "planthor-backend",
                 ValidateLifetime = true,
             };
         });
 
     builder.Services.AddAuthorization();
 
-    // API Client
-    builder.Services.AddControllers();
+    builder.Services.AddProblemDetails();
+    builder.Services.AddExceptionHandler<ValidationExceptionHandler>();
+    builder.Services.AddExceptionHandler<NotFoundExceptionHandler>();
+    builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
+
+    builder.Services.AddHealthChecks();
+
+    builder.Services.AddControllers(options =>
+    {
+        options.Conventions.Add(new RouteTokenTransformerConvention(new SlugifyParameterTransformer()));
+        options.Filters.Add<MemberSessionFilter>();
+    });
 
     builder.Services.AddEndpointsApiExplorer();
 
     // OpenAPI + Scalar
     builder.Services.AddOpenApi();
+
+    const int MaxLogLimit = 4096;
+    builder.Services.AddHttpLogging(logging =>
+    {
+        logging.LoggingFields = HttpLoggingFields.All;
+        logging.RequestBodyLogLimit = MaxLogLimit;
+        logging.ResponseBodyLogLimit = MaxLogLimit;
+    });
 
     var app = builder.Build();
 
@@ -78,18 +117,22 @@ try
         });
     }
 
+    app.UseExceptionHandler();
+    app.UseHttpLogging();
     app.UseAuthentication();
     app.UseAuthorization();
 
+    app.MapHealthChecks("/v1/healthz").AllowAnonymous();
     app.MapControllers();
 
     Log.Information("The app started.");
     await app.RunAsync();
 }
-catch (InvalidOperationException ex)  // Catch specific exception
+catch (InvalidOperationException ex)
 {
     // Log detailed exception information for InvalidOperationException
     Log.Error(ex, "An unexpected operation occurred.");
+    throw;
 }
 catch (AppDomainUnloadedException ex)
 {

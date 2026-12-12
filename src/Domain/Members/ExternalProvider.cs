@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -12,7 +12,7 @@ namespace Domain.Members;
 /// localization keys, while keeping the set of valid providers closed and type-safe.
 /// Follows the same pattern as <see cref="Plans.PlanStatus"/>.
 /// </remarks>
-public class ExternalProvider
+public sealed class ExternalProvider
 {
     /// <summary>
     /// Strava fitness tracking platform.
@@ -23,6 +23,21 @@ public class ExternalProvider
     /// GitHub source code platform.
     /// </summary>
     public static readonly ExternalProvider GitHub = new("GITHUB", "GitHub", "ExternalProvider_GitHub_Desc");
+
+    /// <summary>
+    /// Facebook social network platform.
+    /// </summary>
+    public static readonly ExternalProvider Facebook = new("FACEBOOK", "Facebook", "ExternalProvider_Facebook_Desc");
+
+    /// <summary>
+    /// Google platform.
+    /// </summary>
+    public static readonly ExternalProvider Google = new("GOOGLE", "Google", "ExternalProvider_Google_Desc");
+
+    /// <summary>
+    /// Keycloak Identity Broker platform.
+    /// </summary>
+    public static readonly ExternalProvider Keycloak = new("KEYCLOAK", "Keycloak", "ExternalProvider_Keycloak_Desc");
 
     /// <summary>
     /// Gets the unique identifier for this external provider.
@@ -38,6 +53,9 @@ public class ExternalProvider
     /// Gets the localization key used by the i18n service to fetch the translated description.
     /// </summary>
     public string I18NKey { get; }
+
+    // Required by EF Core
+    private ExternalProvider() : this(default!, default!, default!) { }
 
     private ExternalProvider(string id, string name, string i18nKey)
     {
@@ -61,5 +79,5 @@ public class ExternalProvider
     /// <summary>
     /// Returns a collection of all available <see cref="ExternalProvider"/> definitions.
     /// </summary>
-    public static IReadOnlyCollection<ExternalProvider> All => [Strava, GitHub];
+    public static IReadOnlyCollection<ExternalProvider> All => [Strava, GitHub, Facebook, Google, Keycloak];
 }

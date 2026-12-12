@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Domain.Members.Events;
@@ -16,19 +16,23 @@ namespace Domain.Members;
 /// All connection lifecycle operations are performed through the member aggregate
 /// to maintain consistency within the aggregate boundary.
 /// </remarks>
-public class Member(
+public sealed class Member(
     string identifyName,
     string firstName,
-    string middleName,
+    string? middleName,
     string lastName,
     string description,
-    string preferredTimezone) : AggregateRoot<Guid>
+    string preferredTimezone,
+    bool autoLinkUserAdapterToPlan) : AggregateRoot<Guid>
 {
+    // Required by EF Core
+    private Member() : this(default!, default!, default!, default!, default!, default!, default!) { }
+
     private readonly List<ExternalConnection> _externalConnections = [];
     private readonly List<PersonalPlan> _personalPlans = [];
 
     /// <summary>
-    /// Gets the unique identifier or username from the identity provider.
+    /// Gets the username supplied by the identity provider when this member was provisioned.
     /// </summary>
     public string IdentifyName { get; private set; } = identifyName;
 
@@ -40,7 +44,7 @@ public class Member(
     /// <summary>
     /// Gets the middle name of the member. Can be empty.
     /// </summary>
-    public string MiddleName { get; private set; } = middleName;
+    public string? MiddleName { get; private set; } = middleName;
 
     /// <summary>
     /// Gets the last name of the member.
@@ -64,9 +68,48 @@ public class Member(
     public string PreferredTimezone { get; private set; } = preferredTimezone;
 
     /// <summary>
+    /// Gets whether new sport plans inherit automatic activity linking when no explicit choice is supplied.
+    /// </summary>
+    /// <remarks>
+    /// Defaults to false, including for members created before this preference existed.
+    /// This preference does not change existing plans or grant access to an external provider.
+    /// </remarks>
+    public bool AutoLinkUserAdapterToPlan { get; private set; } = autoLinkUserAdapterToPlan;
+
+    /// <summary>
+    /// Changes the default for future sport plans without modifying existing plan links or connections.
+    /// </summary>
+    /// <param name="autoLinkUserAdapterToPlan">Whether future sport plans should inherit automatic linking.</param>
+    /// <param name="clock">The clock used to audit a changed preference.</param>
+    /// <exception cref="ArgumentNullException">Thrown when the clock is null.</exception>
+    public void UpdateActivitySyncPreferences(bool autoLinkUserAdapterToPlan, IClock clock)
+    {
+        if (clock is null)
+        {
+            throw new ArgumentNullException(nameof(clock));
+        }
+
+        if (AutoLinkUserAdapterToPlan == autoLinkUserAdapterToPlan)
+        {
+            return;
+        }
+
+        AutoLinkUserAdapterToPlan = autoLinkUserAdapterToPlan;
+        StampUpdatedAudit(Id, clock);
+    }
+
+    /// <summary>
     /// Gets all external service connections owned by this member.
     /// </summary>
     public IReadOnlyList<ExternalConnection> ExternalConnections => _externalConnections.AsReadOnly();
+
+    /// <summary>
+    /// Resolves whether a new plan should link the user adapter based on member default.
+    /// </summary>
+    public bool ResolveLinkUserAdapterForNewPlan()
+    {
+        return AutoLinkUserAdapterToPlan;
+    }
 
     /// <summary>
     /// Gets all personal plan subscriptions owned by this member.
@@ -75,29 +118,31 @@ public class Member(
 
     /// <summary>
     /// Establishes a new connection to an external service provider.
-    /// If a revoked or expired connection already exists for the same provider,
+    /// If a revoked or expired connection already exists for the same provider and type,
     /// it will be reactivated instead of creating a duplicate.
     /// </summary>
     /// <param name="provider">The external service provider to connect.</param>
+    /// <param name="type">The type or purpose of the connection.</param>
     /// <param name="externalUserId">The member's unique identifier on the external platform.</param>
     /// <param name="scopes">The OAuth scopes granted during authorization.</param>
     /// <param name="clock">The system clock providing the current UTC instant.</param>
     /// <exception cref="InvalidOperationException">
-    /// Thrown when an active connection to the same provider already exists.
+    /// Thrown when an active connection to the same provider and type already exists.
     /// </exception>
     public void ConnectExternalProvider(
         ExternalProvider provider,
+        ExternalConnectionType type,
         string externalUserId,
         IReadOnlyList<string> scopes,
         IClock clock)
     {
         var existing = _externalConnections
-            .FirstOrDefault(c => c.Provider.Id == provider.Id);
+            .FirstOrDefault(c => c.Provider.Id == provider.Id && c.Type.Id == type.Id);
 
         if (existing is not null && existing.Status == ConnectionStatus.Active)
         {
             throw new InvalidOperationException(
-                $"An active connection to '{provider.Name}' already exists.");
+                $"An active '{type.Name}' connection to '{provider.Name}' already exists.");
         }
 
         if (existing is not null)
@@ -108,7 +153,7 @@ public class Member(
         else
         {
             // Create a brand-new connection.
-            var connection = ExternalConnection.Create(Id, provider, externalUserId, scopes, clock);
+            var connection = ExternalConnection.Create(Id, provider, type, externalUserId, scopes, clock);
             _externalConnections.Add(connection);
             existing = connection;
         }
@@ -119,6 +164,7 @@ public class Member(
             Id,
             existing.Id,
             provider,
+            type,
             externalUserId,
             clock,
             $"{nameof(Member)} / {nameof(ConnectExternalProvider)}"));
@@ -128,19 +174,20 @@ public class Member(
     /// Revokes an existing connection to an external service provider.
     /// </summary>
     /// <param name="provider">The external service provider to disconnect.</param>
+    /// <param name="type">The type or purpose of the connection.</param>
     /// <param name="clock">The system clock providing the current UTC instant.</param>
     /// <exception cref="InvalidOperationException">
-    /// Thrown when no active connection to the specified provider exists.
+    /// Thrown when no active connection to the specified provider and type exists.
     /// </exception>
-    public void RevokeExternalProvider(ExternalProvider provider, IClock clock)
+    public void RevokeExternalProvider(ExternalProvider provider, ExternalConnectionType type, IClock clock)
     {
         var existing = _externalConnections
-            .FirstOrDefault(c => c.Provider.Id == provider.Id && c.Status == ConnectionStatus.Active);
+            .FirstOrDefault(c => c.Provider.Id == provider.Id && c.Type.Id == type.Id && c.Status == ConnectionStatus.Active);
 
         if (existing is null)
         {
             throw new InvalidOperationException(
-                $"No active connection to '{provider.Name}' exists.");
+                $"No active '{type.Name}' connection to '{provider.Name}' exists.");
         }
 
         existing.Revoke(clock);
@@ -151,19 +198,22 @@ public class Member(
             Id,
             existing.Id,
             provider,
+            type,
+            existing.ExternalUserId,
             clock,
             $"{nameof(Member)} / {nameof(RevokeExternalProvider)}"));
     }
 
     /// <summary>
-    /// Checks whether this member has an active connection to the specified provider.
+    /// Checks whether this member has an active connection to the specified provider of the given type.
     /// </summary>
     /// <param name="provider">The external service provider to check.</param>
+    /// <param name="type">The type or purpose of the connection.</param>
     /// <returns><c>true</c> if an active connection exists; otherwise, <c>false</c>.</returns>
-    public bool HasActiveConnection(ExternalProvider provider)
+    public bool HasActiveConnection(ExternalProvider provider, ExternalConnectionType type)
     {
         return _externalConnections
-            .Any(c => c.Provider.Id == provider.Id && c.Status == ConnectionStatus.Active);
+            .Any(c => c.Provider.Id == provider.Id && c.Type.Id == type.Id && c.Status == ConnectionStatus.Active);
     }
 
     /// <summary>
@@ -237,10 +287,11 @@ public class Member(
     public static Member Create(
         string identifyName,
         string firstName,
-        string middleName,
+        string? middleName,
         string lastName,
         string description,
         string preferredTimezone,
+        bool autoLinkUserAdapterToPlan,
         IClock clock)
     {
         var member = new Member(
@@ -249,7 +300,8 @@ public class Member(
             middleName,
             lastName,
             description,
-            preferredTimezone)
+            preferredTimezone,
+            autoLinkUserAdapterToPlan)
         {
             Id = Guid.NewGuid()
         };
@@ -292,10 +344,38 @@ public class Member(
                 $"'{PreferredTimezone}' is not a valid IANA timezone identifier.",
                 "INVALID_TIMEZONE"));
         }
+        else
+        {
+            // Timezone is valid
+        }
 
         return errors.Count == 0
             ? new ValidationResult(new List<ValidationError>().AsReadOnly())
             : new ValidationResult(new List<ValidationError>(errors).AsReadOnly());
+    }
+
+    /// <summary>
+    /// Updates the member's profile details.
+    /// </summary>
+    public void Update(
+        string firstName,
+        string? middleName,
+        string lastName,
+        string description,
+        string pathAvatar,
+        string preferredTimezone,
+        IClock clock)
+    {
+        FirstName = firstName;
+        MiddleName = middleName;
+        LastName = lastName;
+        Description = description;
+        if (!string.IsNullOrEmpty(pathAvatar))
+        {
+            UpdateAvatar(pathAvatar, clock);
+        }
+        PreferredTimezone = preferredTimezone;
+        StampUpdatedAudit(Id, clock);
     }
 
     /// <summary>

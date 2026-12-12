@@ -1,8 +1,7 @@
-﻿using System;
+using System;
 using System.Security.Claims;
 using System.Threading.Tasks;
 using Application.Members.Commands.Provision;
-using Application.Members.Queries.CheckExists;
 using MediatR;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
@@ -17,8 +16,10 @@ namespace Api.Filters;
 /// <remarks>
 /// This filter delegates actual authentication checks to the default [Authorize] filter.
 /// It only acts if the user is already authenticated by the identity provider (e.g., Keycloak).
+/// A member session requires a subject and preferred_username. New members retain the exact
+/// preferred_username value; existing members are resolved by subject and retain their stored name.
 /// </remarks>
-public class MemberSessionFilter : IAsyncActionFilter
+public sealed class MemberSessionFilter : IAsyncActionFilter
 {
     private readonly ISender _sender;
 
@@ -46,7 +47,7 @@ public class MemberSessionFilter : IAsyncActionFilter
         return OnActionExecutionInternalAsync(context, next);
     }
 
-    private async Task OnActionExecutionInternalAsync(ActionContext context, ActionExecutionDelegate next)
+    private async Task OnActionExecutionInternalAsync(ActionExecutingContext context, ActionExecutionDelegate next)
     {
         var user = context.HttpContext.User;
         if (user.Identity?.IsAuthenticated != true)
@@ -55,17 +56,11 @@ public class MemberSessionFilter : IAsyncActionFilter
             return;
         }
 
-        var identifyName = user.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-        if (string.IsNullOrEmpty(identifyName))
+        var subjectId = user.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+        var preferredUsername = user.FindFirst("preferred_username")?.Value;
+        if (string.IsNullOrWhiteSpace(subjectId) || string.IsNullOrWhiteSpace(preferredUsername))
         {
-            await next();
-            return;
-        }
-
-        var exists = await _sender.Send(new CheckMemberExistsQuery(identifyName));
-        if (exists)
-        {
-            await next();
+            context.Result = new UnauthorizedResult();
             return;
         }
 
@@ -76,12 +71,16 @@ public class MemberSessionFilter : IAsyncActionFilter
             Uri.TryCreate(avatarUrlString, UriKind.Absolute, out avatarUrl);
         }
 
-        await _sender.Send(new ProvisionMemberCommand(
-            IdentifyName: identifyName,
+        var result = await _sender.Send(new ProvisionMemberCommand(
+            SubjectId: subjectId,
+            IdentifyName: preferredUsername,
             FirstName: user.FindFirst(ClaimTypes.GivenName)?.Value ?? "New",
             LastName: user.FindFirst(ClaimTypes.Surname)?.Value ?? "User",
             AvatarUrl: avatarUrl
-        ));
+        ), context.HttpContext.RequestAborted);
+
+        context.HttpContext.Items["MemberId"] = result.MemberId;
+        context.HttpContext.Items["IdentifyName"] = result.IdentifyName;
 
         await next();
     }

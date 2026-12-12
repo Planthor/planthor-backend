@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 
 namespace Application.Dtos;
 
@@ -16,10 +16,26 @@ namespace Application.Dtos;
 /// Indicates if external integrations (e.g., Strava) are enabled to automatically
 /// sync activity data to this specific plan.
 /// </param>
+/// <param name="PlanName">The name of the plan.</param>
+/// <param name="Unit">The unit of measurement for the plan (e.g., km, hours, times).</param>
+/// <param name="Target">The numeric target to achieve for the plan.</param>
+/// <param name="CurrentValue">The current accumulated value for the plan.</param>
+/// <param name="ProgressPercentage">The percentage of completion for the plan.</param>
+/// <param name="Status">The current status of the plan (e.g., Active, Expired, Completed).</param>
+/// <param name="FromDate">The UTC start date and time of the plan.</param>
+/// <param name="ToDate">The UTC end date and time of the plan.</param>
 public record PersonalPlanDto(
     Guid PlanId,
     Guid MemberId,
     bool DisplayOnProfile,
     int Prioritize,
-    bool LinkUserAdapters
+    bool LinkUserAdapters,
+    string PlanName,
+    string Unit,
+    float Target,
+    float CurrentValue,
+    double ProgressPercentage,
+    string Status,
+    DateTimeOffset? FromDate = null,
+    DateTimeOffset? ToDate = null
 );
