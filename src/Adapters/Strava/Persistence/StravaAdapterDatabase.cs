@@ -1,9 +1,12 @@
+using Adapters.Strava.Configuration;
+using Microsoft.Extensions.Options;
 using MongoDB.Driver;
 
 namespace Adapters.Strava.Persistence;
 
 /// <summary>
-/// Provides typed access to the <c>strava_adapter_db</c> MongoDB database.
+/// Provides typed access to the Strava adapter MongoDB database
+/// (<see cref="StravaOptions.DatabaseName"/>).
 /// Uses raw <c>MongoDB.Driver</c> — no EF Core dependency required for the adapter's
 /// small, simple persistence needs.
 /// </summary>
@@ -16,15 +19,38 @@ public class StravaAdapterDatabase
     private readonly IMongoCollection<StravaTokenDocument> _tokens;
 
     /// <summary>
-    /// Initializes a new instance of the <see cref="StravaAdapterDatabase"/> class.
+    /// Initializes a new instance of the <see cref="StravaAdapterDatabase"/> class
+    /// on the default database (<c>strava_activity_sync_adapter_db</c>).
     /// </summary>
     /// <param name="mongoClient">The MongoDB client used to access the Strava adapter database.</param>
     public StravaAdapterDatabase(IMongoClient mongoClient)
+        : this(mongoClient, Options.Create(new StravaOptions { BaseUrl = DefaultBaseUrl }))
+    {
+    }
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="StravaAdapterDatabase"/> class
+    /// on the database named by <see cref="StravaOptions.DatabaseName"/>.
+    /// </summary>
+    /// <param name="mongoClient">The MongoDB client used to access the database.</param>
+    /// <param name="options">
+    /// The Strava options; only <see cref="StravaOptions.DatabaseName"/> is used.
+    /// </param>
+    public StravaAdapterDatabase(IMongoClient mongoClient, IOptions<StravaOptions> options)
     {
         ArgumentNullException.ThrowIfNull(mongoClient);
-        var database = mongoClient.GetDatabase("strava_activity_sync_adapter_db");
+        ArgumentNullException.ThrowIfNull(options);
+        var databaseName = options.Value.DatabaseName;
+        if (string.IsNullOrWhiteSpace(databaseName))
+        {
+            throw new ArgumentException("Strava:DatabaseName must not be blank.", nameof(options));
+        }
+
+        var database = mongoClient.GetDatabase(databaseName);
         _tokens = database.GetCollection<StravaTokenDocument>("strava_tokens");
     }
+
+    private static readonly Uri DefaultBaseUrl = new("https://www.strava.com");
 
     /// <summary>
     /// Retrieves a token document by the Planthor member's identity name (Keycloak Subject ID).

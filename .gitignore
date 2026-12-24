@@ -798,6 +798,7 @@ doc/api/
 
 # dotenv environment variables file
 .env*
+.stg.env
 !/.env.example
 
 # Avoid committing generated Javascript files:
@@ -1050,7 +1051,10 @@ fabric.properties
 
 !/gradle/wrapper/gradle-wrapper.jar
 
-infrastructure/keycloak/processed_realms
+deploy/docker-compose/keycloak/processed_realms
 
 # Antigravity MCP config
 .agents/mcp_config.json
+
+# Real deploy secrets (deploy/env/<env>.env); only the .example files are tracked.
+deploy/env/*.env

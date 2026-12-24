@@ -1,0 +1,30 @@
+# Production overlay: Talos cluster on Proxmox (ingress-nginx, Longhorn, MinIO).
+# Argo CD app `planthor-backend`, source path: deploy/k8s/overlays/production
+# Deployed from develop. cd-develop.yml sets the image tag; without it the base
+# tag `unset` cannot be pulled.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: planthor-backend
+resources:
+  - namespace.yaml
+  - ../../base
+  - ingress.yaml     # api.planthor.space (+ legacy planthor-api.honle.fun)
+  - servicemonitor.yaml  # Prometheus scrape (kube-prometheus-stack in `monitoring`)
+configMapGenerator:
+  # Hash suffix on purpose: a config change rolls the Deployment.
+  - name: planthor-backend-config
+    envs:
+      - config.env
+    options:
+      labels:
+        app.kubernetes.io/name: planthor-backend
+  # The Grafana sidecar loads every ConfigMap labelled grafana_dashboard=1 in any
+  # namespace. Fixed name so edits replace it in place.
+  # JSON is generated: edit deploy/k8s/tools/grafana/generate-dashboard.py and rerun it.
+  - name: planthor-backend-grafana-dashboard
+    files:
+      - dashboards/planthor-backend.json
+    options:
+      disableNameSuffixHash: true
+      labels:
+        grafana_dashboard: "1"

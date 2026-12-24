@@ -24,6 +24,7 @@
 - [Running Tests](#running-tests)
 - [External Integrations](#external-integrations)
 - [Deployment](#deployment)
+- [DevOps & CI/CD](#devops--cicd)
 - [Contributing](#contributing)
 - [Troubleshooting](#troubleshooting)
 - [Resources](#resources)
@@ -89,10 +90,18 @@ tests/
 ├── UnitTests/              # Domain & Application layer tests
 └── ApiTests/               # API tests with MongoDB and PostgreSQL Testcontainers
 
-infrastructure/
-├── compose.yaml            # Docker Compose services
-├── keycloak/realms/         # Keycloak realm configuration
-└── quartz/                 # Quartz PostgreSQL initialization schema
+deploy/                     # all DevOps files — see deploy/README.md
+├── README.md               # deployment overview, CI/CD flow, operations
+├── docker-compose/         # local infra: compose.yaml, keycloak/realms, quartz schema
+└── k8s/
+    ├── base/               # raw Kubernetes manifests (+ Quartz PostgreSQL)
+    ├── overlays/production/  # what Argo CD deploys (config, Ingress, ServiceMonitor, dashboard)
+    ├── argocd/             # Argo CD AppProject + Application
+    ├── bootstrap/          # one-time cluster admin setup
+    ├── scripts/            # create-secrets.sh
+    └── tools/grafana/      # Grafana dashboard generator
+
+.github/workflows/          # CI/CD pipelines — see DevOps & CI/CD below
 ```
 
 ---
@@ -156,7 +165,7 @@ Quartz requires `ConnectionStrings:Quartz` in every environment. The checked-in
 for the default Compose service at `localhost:5433`. If you override Compose's
 `QUARTZ_DB_*` values, also update the API connection string. Missing, empty, or
 whitespace values cause startup to fail; there is no in-memory fallback.
-See the [Quartz PostgreSQL setup guide](infrastructure/README.md#quartz-postgresql).
+See the [Quartz PostgreSQL setup guide](deploy/docker-compose/README.md#quartz-postgresql).
 
 #### Step 3: Build & Run the Application
 
@@ -210,22 +219,33 @@ The application is designed to be cloud-native and can be fully configured via e
 | Variable | Description | Example |
 | --- | --- | --- |
 | `ConnectionStrings__PlanthorDbContext` | MongoDB connection string | `mongodb://admin:pass@localhost:27017/` |
+| `MongoDb__DatabaseName` | MongoDB database of the app | `planthordb` (default) |
 | `ConnectionStrings__Quartz` | Required Quartz PostgreSQL connection string | `Host=localhost;Port=5433;Database=quartz;Username=quartz;Password=Planthor_Quartz_123` (local Compose defaults only) |
 | `Authentication__Keycloak__Authority` | Keycloak issuer URL | `https://auth.example.com/realms/planthor-realm` |
 | `Authentication__Keycloak__Audience` | Token audience | `planthor-backend` |
 | `Authentication__Keycloak__RequireHttpsMetadata` | Require HTTPS for metadata | `true` (prod), `false` (dev) |
 | `Storage__Provider` | Avatar storage provider | `Google` (Cloud Run), `Azure` (local default) |
 | `Storage__Gcs__BucketName` | Google Cloud Storage avatar bucket | `planthor-prod-avatars` |
+| `Storage__S3__ServiceUrl` | S3-compatible API endpoint (when `Storage__Provider=S3`) | `http://minio.minio.svc.cluster.local:9000` |
+| `Storage__S3__PublicBaseUrl` | Public base URL used in returned avatar links (defaults to `ServiceUrl`) | `http://s3.honle.fun` |
+| `Storage__S3__BucketName` | S3 avatar bucket | `planthor-avatars` |
+| `Storage__S3__AccessKey` / `Storage__S3__SecretKey` | S3 credentials | — |
+| `Storage__S3__Region` / `Storage__S3__ForcePathStyle` | Signing region / path-style addressing | `us-east-1` / `true` |
 | `Strava__ClientId` | Strava application client ID | `123456` |
 | `Strava__ClientSecret` | Strava application client secret | Secret Manager reference |
 | `Strava__RedirectUri` | Strava OAuth callback URL | `https://api.example.com/v1/strava/callback` |
 | `Strava__FrontendSuccessUrl` | Client redirect after successful connection | `https://app.example.com/settings/connections?status=success` |
 | `Strava__FrontendErrorUrl` | Client redirect after failed connection | `https://app.example.com/settings/connections?status=error` |
 | `Strava__WebhookVerifyToken` | Strava webhook verification token | Secret Manager reference |
+| `Strava__DatabaseName` | MongoDB database of the Strava token store | `strava_activity_sync_adapter_db` (default) |
 | `Strava__StateEncryptionKey` | Base64-encoded 32-byte OAuth state encryption key | Secret Manager reference |
 | `Strava__Scopes` | Strava OAuth scopes | `activity:read_all,profile:read_all` |
 | `ASPNETCORE_ENVIRONMENT` | Application Environment | `Production`, `Development` |
 | `ASPNETCORE_URLS` | Binding URLs | `http://+:8080` |
+| `Telemetry__MetricsPort` | Prometheus `/metrics`: unset/`-1` disabled (default), `0` any port (dev), `>0` only that port (serves nothing else) | `9464` (homelab, with `ASPNETCORE_HTTP_PORTS=8080;9464`) |
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` / `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` | Per-signal OTLP endpoints; either one enables that signal | `http://otel-collector:4318/v1/traces` |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP collector; enables trace + OTLP metric export when set | `http://otel-collector:4317` |
+| `OTEL_SERVICE_NAME` | Telemetry `service.name` (default `planthor-backend`) | `planthor-backend` |
 
 ---
 
@@ -382,7 +402,7 @@ Replace the PostgreSQL placeholders with a database reachable from the container
 and provision the Quartz schema before starting the API. When attaching the API
 to the Compose `app_network`, use `quartz-postgres:5432`; `localhost:5433` is for
 an API running on the host. An `--env-file` deployment must also supply
-`ConnectionStrings__Quartz`. See [connection settings](infrastructure/README.md#connection-settings).
+`ConnectionStrings__Quartz`. See [connection settings](deploy/docker-compose/README.md#connection-settings).
 
 ### Cloud Service Configuration
 
@@ -413,27 +433,10 @@ $env:Storage__Gcs__BucketName = "planthor-prod-avatars"
 
 Do not set `GOOGLE_APPLICATION_CREDENTIALS` or store a Google service-account JSON key in an application environment file. Cloud Run obtains Application Default Credentials from its assigned runtime service account. Grant that service account the `roles/storage.objectUser` role on the avatar bucket so the API can upload and delete avatar objects.
 
-#### Manual Cloud Run deployment
-
-The **Deploy to Cloud Run** workflow can be started from the repository's **Actions** tab. Select the Cloud Run service and the Artifact Registry image tag to deploy (`latest` by default). It deploys images from:
-
-```text
-<GOOGLE_REGION>-docker.pkg.dev/<GOOGLE_PROJECT>/planthor-backend/planthor-backend:<image_tag>
-```
-
-Configure these repository secrets before running it:
-
-| Secret | Description |
-| --- | --- |
-| `GOOGLE_CREDENTIALS` | JSON key for a deployment service account |
-| `GOOGLE_PROJECT` | Google Cloud project ID |
-| `GOOGLE_REGION` | Artifact Registry and Cloud Run region |
-
-The deployment service account needs permission to deploy Cloud Run revisions (`roles/run.admin`) and permission to act as the Cloud Run runtime service account (`roles/iam.serviceAccountUser`).
-
 #### Container image publishing
 
-Pushes to `main` and version tags publish the backend image to Artifact Registry, Docker Hub (`planthordev/planthor-backend`), and GitHub Container Registry (`ghcr.io/planthor/webapi`). Configure the `DOCKERHUB_TOKEN` repository secret with a Docker Hub access token that can push to `planthordev/planthor-backend`. Publishing to GHCR uses the workflow's `GITHUB_TOKEN` and requires the `packages: write` permission already configured in the workflow.
+Images are published to GitHub Container Registry, Docker Hub and Google Artifact Registry; see
+[DevOps & CI/CD](#devops--cicd).
 
 #### Strava
 
@@ -482,6 +485,54 @@ sudo apt install ca-certificates libc6 libgcc-s1 libicu74 liblttng-ust1 libssl3 
 
 ---
 
+## DevOps & CI/CD
+
+The API runs on a homelab **Talos Kubernetes** cluster (Proxmox), deployed by
+**Argo CD** from the manifests in [`deploy/`](deploy/). Pipelines are GitHub Actions.
+A push to **`develop`** deploys, once `ARGOCD_DEPLOY_ENABLED` is switched on. Until then
+production is deployed from `devops-self-training/planthor-backend`.
+
+| Item | Value |
+| --- | --- |
+| Image | `ghcr.io/planthor/webapi`, tag = commit SHA |
+| Cluster | Talos on Proxmox, namespace `planthor-backend` (Pod Security `restricted`) |
+| GitOps | Argo CD app `planthor-backend`, project `planthor`, path `deploy/k8s/overlays/production` |
+| Ingress | `api.planthor.space` (ingress-nginx; legacy `planthor-api.honle.fun` during cutover) |
+| Health | `/v1/healthz` on port 8080 (liveness, readiness, startup probes) |
+| Metrics | Prometheus `/metrics` on port 9464, scraped via `ServiceMonitor`; Grafana dashboard ConfigMap |
+| Secrets | Never in git; created in the cluster by hand with `deploy/k8s/scripts/create-secrets.sh` |
+
+### Pipeline flow
+
+| Workflow | Trigger | Purpose |
+| --- | --- | --- |
+| `ci-build-test.yml` | PR, push to `main`, manual, reused | Build and test, validate manifests. PRs skip jobs they cannot affect |
+| `qac.yml` | PR, push to `main` / `develop` | Coverage and SonarCloud |
+| `security-scan.yml` | PR, push to `main` / `develop` | Gitleaks |
+| `docker-build.yml` | PR, push to `main`, version tags | Docker build; pushes to the three registries except on PRs |
+| `cd-develop.yml` | push to `develop`, manual | Checks, publish `:<sha>`, deploy through Argo CD; manual run = rollback |
+
+### Deploying
+
+Merge to `develop`. The workflow pins the Kubernetes manifests and the image to that
+commit, asks Argo CD to sync, and waits until the app is healthy.
+
+**Rollback:** run it again with an earlier `develop` commit:
+
+```bash
+gh workflow run cd-develop.yml --ref develop -f sha=<full commit SHA>
+```
+
+How to switch the deploy on, and more detail: [`deploy/README.md`](deploy/README.md).
+
+### Local infrastructure and cluster docs
+
+- Local Mongo, Quartz PostgreSQL and Keycloak: `docker compose -f deploy/docker-compose/compose.yaml up -d`
+- Deployment overview, configuration, manual operations: [`deploy/README.md`](deploy/README.md)
+- First-time cluster setup (RBAC, Argo CD account, MinIO, GitHub secrets): [`deploy/k8s/bootstrap/README.md`](deploy/k8s/bootstrap/README.md)
+
+---
+
 ## Contributing
 
 ### Development Workflow
@@ -507,7 +558,9 @@ sudo apt install ca-certificates libc6 libgcc-s1 libicu74 liblttng-ust1 libssl3 
    dotnet test
    ```
 
-6. **Push your branch and create a Pull Request**
+6. **Push your branch and create a Pull Request.** PR checks: build and
+   test, manifests, SonarCloud, gitleaks and Docker build. Merging to `main` publishes an
+   image but does not deploy; deploys come from `develop` (see [Deploying](#deploying)).
 
 ### Code Quality Standards
 
@@ -543,7 +596,7 @@ dotnet watch run
 connection string. Check JSON settings and environment overrides, then restart
 the API. The default host endpoint is `localhost:5433`; containers on the Compose
 network use `quartz-postgres:5432`. See the
-[Quartz troubleshooting guide](infrastructure/README.md#troubleshooting) for
+[Quartz troubleshooting guide](deploy/docker-compose/README.md#troubleshooting) for
 schema checks and why completed triggers may no longer have rows.
 
 ### MongoDB Connection Failed
@@ -564,7 +617,7 @@ schema checks and why completed triggers may no longer have rows.
 **Solution:**
 
 1. Verify Keycloak is running: `http://localhost:8180`
-2. Check realm configuration: `infrastructure/keycloak/realms/planthor-realm.json`
+2. Check realm configuration: `deploy/docker-compose/keycloak/realms/planthor-realm.json`
 3. Ensure `Authentication:Authority` and `Authentication:Audience` are correct
 4. For development, set `Authentication:RequireHttpsMetadata` to `false`
 
@@ -613,6 +666,8 @@ schema checks and why completed triggers may no longer have rows.
 - **[MediatR Documentation](https://github.com/jbogard/MediatR)** — In-process mediator library
 
 ### Project READMEs
+
+- [Deployment README](deploy/README.md)
 
 Each layer includes detailed documentation:
 

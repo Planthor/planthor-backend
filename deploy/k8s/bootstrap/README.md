@@ -1,0 +1,65 @@
+# Bootstrap (one-time, cluster admin)
+
+Target: Talos Kubernetes cluster on Proxmox, Argo CD in `argocd`.
+
+## 1. Namespace + deployer ServiceAccount
+
+```bash
+kubectl apply -f deploy/k8s/bootstrap/deployer-rbac.yaml
+
+# Only for devops-self-training/planthor-backend, whose Deploy workflow manages the secrets
+kubectl -n planthor-backend get secret planthor-deployer-token -o jsonpath='{.data.token}' | base64 -d   # -> KUBE_TOKEN
+kubectl -n planthor-backend get secret planthor-deployer-token -o jsonpath='{.data.ca\.crt}'             # -> KUBE_CA (keep base64)
+```
+
+## 2. Argo CD CI account (`planthor-ci`)
+
+```bash
+# AppProject the app belongs to (planthor-ci cannot create projects)
+kubectl apply -n argocd -f deploy/k8s/argocd/appproject.yaml
+
+kubectl -n argocd patch cm argocd-cm --type merge \
+  -p '{"data":{"accounts.planthor-ci":"apiKey"}}'
+
+# Append to the existing policy.csv (keep the current lines!)
+kubectl -n argocd edit cm argocd-rbac-cm
+#   p, role:planthor-ci, applications, *, planthor/planthor-backend, allow
+#   p, role:planthor-ci, projects, get, planthor, allow
+#   g, planthor-ci, role:planthor-ci
+
+argocd account generate-token --account planthor-ci   # -> ARGOCD_AUTH_TOKEN
+```
+
+If Argo CD itself is managed from the `proxmox-lab` repo, put these changes
+there instead of patching the cluster directly.
+
+## 3. MinIO bucket + scoped user for avatars
+
+```bash
+mc alias set lab https://s3.honle.fun <root-user> <root-password>   # or port-forward svc/minio 9000
+mc mb --ignore-existing lab/planthor-avatars
+mc anonymous set download lab/planthor-avatars/avatars   # avatar URLs are public-read
+
+cat > /tmp/planthor-avatars.json <<'JSON'
+{"Version":"2012-10-17","Statement":[{"Effect":"Allow",
+  "Action":["s3:GetObject","s3:PutObject","s3:DeleteObject"],
+  "Resource":["arn:aws:s3:::planthor-avatars/*"]}]}
+JSON
+mc admin policy create lab planthor-avatars-rw /tmp/planthor-avatars.json
+mc admin user add lab planthor-backend '<generated-secret>'          # -> MINIO_ACCESS_KEY / MINIO_SECRET_KEY
+mc admin policy attach lab planthor-avatars-rw --user planthor-backend
+```
+
+## 4. GitHub configuration (repo → Settings → Environments → `production`)
+
+| Name | Kind | Value |
+|---|---|---|
+| `ARGOCD_AUTH_TOKEN` | secret | from step 2 |
+| `ARGOCD_SERVER` | variable (optional) | default `k8s-argocd.honle.fun` |
+
+App secrets are not stored in GitHub: create them in the cluster with
+`deploy/k8s/scripts/create-secrets.sh` (`deploy/README.md`, "Creating secrets").
+
+Keep the token in `deploy/env/production.env` (gitignored, template
+`deploy/env/production.env.example`) and push it with
+`./deploy/k8s/scripts/sync-github-env.sh production`.

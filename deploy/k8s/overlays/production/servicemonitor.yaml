@@ -1,0 +1,16 @@
+# Prometheus (kube-prometheus-stack, namespace `monitoring`) selects ServiceMonitors in
+# every namespace. Scrapes /metrics on the dedicated metrics port of each API pod.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: planthor-backend
+  labels:
+    app.kubernetes.io/name: planthor-backend
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: planthor-backend
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 30s

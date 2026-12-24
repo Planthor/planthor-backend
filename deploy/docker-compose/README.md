@@ -10,8 +10,8 @@ pending triggers, and scheduler coordination data in its own PostgreSQL database
 Run these commands from the repository root:
 
 ```bash
-docker compose -f infrastructure/compose.yaml up -d quartz-postgres
-docker compose -f infrastructure/compose.yaml ps quartz-postgres
+docker compose -f deploy/docker-compose/compose.yaml up -d quartz-postgres
+docker compose -f deploy/docker-compose/compose.yaml ps quartz-postgres
 ```
 
 ### Connection settings
@@ -78,7 +78,7 @@ Start the API after PostgreSQL is healthy, then run these read-only checks from
 the repository root (adjust the user/database if you changed the defaults):
 
 ```bash
-docker compose -f infrastructure/compose.yaml exec -T quartz-postgres \
+docker compose -f deploy/docker-compose/compose.yaml exec -T quartz-postgres \
   psql -U quartz -d quartz \
   -c "SELECT sched_name, job_name, job_group, is_durable FROM qrtz_job_details;" \
   -c "SELECT sched_name, trigger_name, job_name, trigger_state FROM qrtz_triggers;" \

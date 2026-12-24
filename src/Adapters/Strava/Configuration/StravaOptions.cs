@@ -81,4 +81,11 @@ public sealed class StravaOptions
     /// Gets or sets the percentage of Strava read quota reserved for real-time activity webhooks.
     /// </summary>
     public int HistoricalQuotaHeadroomPercentage { get; set; } = 20;
+
+    /// <summary>
+    /// Gets or sets the MongoDB database that stores the adapter's Strava tokens.
+    /// Environments sharing a MongoDB cluster must use different names.
+    /// Defaults to <c>"strava_activity_sync_adapter_db"</c>.
+    /// </summary>
+    public string DatabaseName { get; set; } = "strava_activity_sync_adapter_db";
 }
