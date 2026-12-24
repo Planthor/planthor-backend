@@ -40,9 +40,10 @@ public static class ServiceCollectionExtension
         var mongoClient = new MongoDB.Driver.MongoClient(connectionString);
         services.AddSingleton<MongoDB.Driver.IMongoClient>(mongoClient);
 
+        var databaseName = GetPlanthorDatabaseName(configuration);
         services.AddDbContext<PlanthorDbContext>(options =>
         {
-            options.UseMongoDB(mongoClient, "planthordb");
+            options.UseMongoDB(mongoClient, databaseName);
         });
 
         // Register your specific aggregate repositories (Manual DI)
@@ -99,6 +100,21 @@ public static class ServiceCollectionExtension
     /// Registers the avatar storage implementation selected by <c>Storage:Provider</c>.
     /// One provider per environment — no need to support multiple simultaneously.
     /// </summary>
+    /// <summary>
+    /// Resolves the MongoDB database of the Planthor context from <c>MongoDb:DatabaseName</c>.
+    /// Lets environments that share a MongoDB cluster (staging and production) keep their
+    /// data in separate databases.
+    /// </summary>
+    /// <param name="configuration">The application configuration.</param>
+    /// <returns>The configured name, or <c>planthordb</c> when it is missing or blank.</returns>
+    internal static string GetPlanthorDatabaseName(IConfiguration configuration)
+    {
+        var configured = configuration["MongoDb:DatabaseName"];
+        return string.IsNullOrWhiteSpace(configured) ? DefaultDatabaseName : configured;
+    }
+
+    private const string DefaultDatabaseName = "planthordb";
+
     private static void AddAvatarStorage(IServiceCollection services, IConfiguration configuration)
     {
         var providerValue = configuration["Storage:Provider"];
@@ -114,6 +130,10 @@ public static class ServiceCollectionExtension
                 break;
             case StorageProviderType.Azure:
                 services.AddScoped<IAvatarStorageService, AzureBlobAvatarStorageService>();
+                break;
+            case StorageProviderType.S3:
+                services.AddSingleton(_ => S3ClientFactory.Create(configuration));
+                services.AddScoped<IAvatarStorageService, S3AvatarStorageService>();
                 break;
             default:
                 throw new InvalidOperationException($"No IAvatarStorageService registered for provider '{provider}'.");

@@ -3,13 +3,14 @@ using Adapters.Facebook;
 using Adapters.Strava;
 using Api.ExceptionHandling;
 using Api.Filters;
+using Api.Logging;
 using Api.Routing;
+using Api.Telemetry;
 using Application;
 using Application.Interfaces;
 using Infrastructure;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.HttpLogging;
 using Microsoft.AspNetCore.Mvc.ApplicationModels;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -20,6 +21,7 @@ using Scalar.AspNetCore;
 using Serilog;
 
 Log.Logger = new LoggerConfiguration()
+    .SilenceFrameworkRequestLogs()
     .Enrich.FromLogContext()
     .WriteTo.Console()
     .CreateLogger();
@@ -81,6 +83,7 @@ try
     builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 
     builder.Services.AddHealthChecks();
+    builder.AddPlanthorTelemetry();
 
     builder.Services.AddControllers(options =>
     {
@@ -93,13 +96,7 @@ try
     // OpenAPI + Scalar
     builder.Services.AddOpenApi();
 
-    const int MaxLogLimit = 4096;
-    builder.Services.AddHttpLogging(logging =>
-    {
-        logging.LoggingFields = HttpLoggingFields.All;
-        logging.RequestBodyLogLimit = MaxLogLimit;
-        logging.ResponseBodyLogLimit = MaxLogLimit;
-    });
+    builder.AddPlanthorRequestLogging();
 
     var app = builder.Build();
 
@@ -118,6 +115,7 @@ try
     }
 
     app.UseExceptionHandler();
+    app.UsePlanthorMetricsEndpoint(); // before HTTP logging: scrapes are not logged
     app.UseHttpLogging();
     app.UseAuthentication();
     app.UseAuthorization();

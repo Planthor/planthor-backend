@@ -1,0 +1,205 @@
+name: Deploy develop
+
+# Push to develop: run all checks, publish ghcr.io/planthor/webapi:<sha>, then ask Argo CD
+# to roll out that commit (manifests and image pinned to the same SHA).
+# A push that changes neither code nor manifests (docs only) publishes and deploys nothing.
+# Manual run: deploy an earlier develop commit again (rollback). Its image must exist.
+#
+# The deploy job is OFF until the repository variable ARGOCD_DEPLOY_ENABLED is `true`.
+# Until then production is deployed from devops-self-training/planthor-backend; turning
+# both on makes them overwrite the same app. Steps: deploy/README.md, "Switching
+# production to this repo".
+#
+# Nothing here talks to the Kubernetes API: the argocd CLI only asks Argo CD to sync, so no
+# self-hosted runner is needed. Kubernetes secrets are managed by hand (create-secrets.sh).
+
+on:
+  push:
+    branches: ["develop"]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "Full commit SHA on develop to deploy or roll back to"
+        required: true
+        type: string
+
+# One run at a time, so an older commit never lands after a newer one. A run waiting for
+# approval holds the queue: reject it before starting a rollback.
+concurrency:
+  group: deploy-develop
+  cancel-in-progress: false
+
+permissions: {}
+
+env:
+  IMAGE_NAME: ghcr.io/planthor/webapi
+  SHA: ${{ inputs.sha || github.sha }}
+
+jobs:
+  changes:
+    name: Detect changes
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+      image: ${{ steps.filter.outputs.image }}
+      manifests: ${{ steps.filter.outputs.manifests }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      # Compare with the last push that finished successfully, not with the previous push:
+      # that run may have failed, been rejected, or been replaced while waiting in the queue,
+      # and its changes still have to be deployed. No usable base: run everything.
+      - name: Find last successful run
+        id: base
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          base="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/cd-develop.yml/runs?branch=develop&event=push&status=success&per_page=1" \
+            --jq '.workflow_runs[0].head_sha // empty')" || base=""
+          if [[ -n "$base" ]] && ! git merge-base --is-ancestor "$base" HEAD; then
+            base=""
+          fi
+          echo "sha=$base" >> "$GITHUB_OUTPUT"
+
+      - name: Filter changed files
+        id: filter
+        env:
+          BASE: ${{ steps.base.outputs.sha }}
+        run: .github/scripts/detect-changes.sh "$BASE"
+
+  checks:
+    name: Checks
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true' || needs.changes.outputs.manifests == 'true'
+    uses: ./.github/workflows/ci-build-test.yml
+    permissions:
+      contents: read
+
+  image:
+    name: Image
+    needs: [changes, checks]
+    # Manual runs skip `changes` and `checks`. A manifest-only push still needs an image,
+    # because manifests and image are pinned to the same SHA. Never runs after a failure.
+    if: >-
+      ${{ !cancelled() && !failure() && (github.event_name == 'workflow_dispatch'
+      || needs.changes.outputs.image == 'true' || needs.changes.outputs.manifests == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Validate commit
+        run: |
+          if [[ ! "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::'$SHA' is not a full commit SHA"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$SHA" origin/develop; then
+            echo "::error::$SHA is not on develop"
+            exit 1
+          fi
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # GHCR only: a Google Cloud or Docker Hub problem must not block a deploy.
+      - name: Build and push
+        if: github.event_name == 'push'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: |
+            ${{ env.IMAGE_NAME }}:${{ env.SHA }}
+            ${{ env.IMAGE_NAME }}:develop
+          cache-from: type=gha
+          cache-to: type=gha,mode=max,ignore-error=true
+
+      - name: Check image exists
+        run: |
+          docker buildx imagetools inspect "${IMAGE_NAME}:${SHA}" \
+            || { echo "::error::${IMAGE_NAME}:${SHA} not found in GHCR"; exit 1; }
+
+  deploy:
+    name: Deploy to production
+    needs: [image]
+    if: ${{ !cancelled() && needs.image.result == 'success' && vars.ARGOCD_DEPLOY_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    # Approval time does not count.
+    timeout-minutes: 30
+    environment:
+      name: production
+      url: https://api.planthor.space/v1/healthz
+    permissions:
+      contents: read
+    env:
+      APP_NAME: planthor-backend
+      ARGOCD_SERVER: ${{ vars.ARGOCD_SERVER || 'k8s-argocd.honle.fun' }}
+      # The public host is behind Cloudflare, which needs gRPC-web.
+      ARGOCD_OPTS: --grpc-web
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.SHA }}
+
+      # Served by our own Argo CD, so it always matches the server version.
+      - name: Install Argo CD CLI
+        run: |
+          bin="$RUNNER_TEMP/bin"; mkdir -p "$bin"
+          curl -sSfL --retry 3 -o "$bin/argocd" "https://${ARGOCD_SERVER}/download/argocd-linux-amd64"
+          chmod +x "$bin/argocd"
+          echo "$bin" >> "$GITHUB_PATH"
+
+      - name: Pin commit in Argo CD application
+        env:
+          ARGOCD_AUTH_TOKEN: ${{ secrets.ARGOCD_AUTH_TOKEN }}
+        run: |
+          # deploy/k8s/argocd/application.yaml is the single source of truth for the app.
+          # Revision and image are filled in before the upsert, so the app never points at
+          # a moving branch or tag. `--local` edits the file only; no cluster is contacted.
+          cat > "$RUNNER_TEMP/pin.yaml" <<YAML
+          spec:
+            source:
+              targetRevision: "${SHA}"
+              kustomize:
+                images:
+                  - "${IMAGE_NAME}:${SHA}"
+          YAML
+          kubectl patch --local -f deploy/k8s/argocd/application.yaml \
+            --type merge --patch-file "$RUNNER_TEMP/pin.yaml" -o yaml > "$RUNNER_TEMP/app.yaml"
+          argocd app create --upsert -f "$RUNNER_TEMP/app.yaml"
+
+      - name: Sync and wait for healthy
+        env:
+          ARGOCD_AUTH_TOKEN: ${{ secrets.ARGOCD_AUTH_TOKEN }}
+        run: |
+          argocd app sync "$APP_NAME" --prune --timeout 300
+          argocd app wait "$APP_NAME" --sync --health --timeout 600
+
+      # Only warns: the rollout itself is healthy here.
+      - name: Smoke test public URL
+        run: |
+          curl -sSf -o /dev/null --max-time 10 --retry 5 --retry-delay 5 --retry-all-errors \
+            https://api.planthor.space/v1/healthz \
+            || echo "::warning::https://api.planthor.space/v1/healthz is not reachable. Check it by hand."
+
+      - name: Summary
+        run: echo "Deployed \`${IMAGE_NAME}:${SHA}\`" >> "$GITHUB_STEP_SUMMARY"

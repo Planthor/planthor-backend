@@ -1,0 +1,127 @@
+name: Build and test
+
+# Build + test and manifest validation. No image push, no cluster access. Runs on PRs, on
+# pushes to main, and before every develop deploy (workflow_call from cd-develop.yml).
+# docker-build.yml checks the Docker build of a PR. Feature-branch pushes without a PR do not run it (that ran every PR
+# commit twice); use workflow_dispatch for those.
+#
+# On PRs, `changes` skips jobs the PR cannot affect (a docs-only PR builds nothing).
+# Everywhere else all checks run, so every commit develop deploys is fully tested.
+# `CI passed` always reports, so it is the one check to require on main: a workflow-level
+# `paths:` filter would leave required checks pending forever.
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main", "develop"]
+  workflow_dispatch:
+  workflow_call:
+
+concurrency:
+  group: build-test-${{ github.workflow_ref }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+      manifests: ${{ steps.filter.outputs.manifests }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2 # PR merge commit and its parent on main
+
+      - name: Filter changed files
+        id: filter
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
+        run: .github/scripts/detect-changes.sh "$BASE"
+
+  build-test:
+    name: Build and test
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.x
+
+      - uses: actions/cache@v5
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-dotnet-${{ hashFiles('**/*.csproj', 'Directory.Packages.props') }}
+          restore-keys: ${{ runner.os }}-dotnet-
+
+      - name: Restore
+        run: dotnet restore
+
+      - name: Build
+        run: dotnet build --no-restore -c Release
+
+      # Api.Tests use Testcontainers (MongoDB) -> needs Docker, available on ubuntu-latest.
+      - name: Test
+        run: >-
+          dotnet test --no-build -c Release
+          --logger "trx;LogFilePrefix=results"
+          --results-directory ./test-results
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: test-results
+          path: ./test-results/*.trx
+          if-no-files-found: ignore
+
+  validate-manifests:
+    name: Validate k8s manifests
+    needs: [changes]
+    if: needs.changes.outputs.manifests == 'true'
+    runs-on: ubuntu-latest
+    env:
+      MANIFEST_PATH: deploy/k8s/overlays/production
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Quartz schema copies in sync
+        run: |
+          cmp deploy/docker-compose/quartz/tables_postgres.sql \
+              deploy/k8s/base/postgres/quartz-schema.sql \
+            || { echo "::error::deploy/k8s/base/postgres/quartz-schema.sql differs from deploy/docker-compose/quartz/tables_postgres.sql"; exit 1; }
+
+      - name: Render and validate
+        run: |
+          kubectl kustomize "$MANIFEST_PATH" > rendered.yaml
+          curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz \
+            | tar xz kubeconform
+          # CRDs (ServiceMonitor) are validated against the datree CRD catalog, pinned to a
+          # commit so upstream changes cannot break or silently change validation.
+          ./kubeconform -strict -summary \
+            -schema-location default \
+            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/a156431e79b70bc42c4a280a90abc1d5f1045e69/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+            rendered.yaml
+
+  # Skipped jobs are fine; failed or cancelled ones are not.
+  ci-passed:
+    name: CI passed
+    needs: [changes, build-test, validate-manifests]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check results
+        env:
+          FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        run: |
+          if [[ "$FAILED" == true ]]; then
+            echo "::error::A check failed or was cancelled"
+            exit 1
+          fi

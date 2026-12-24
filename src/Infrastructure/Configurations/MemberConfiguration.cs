@@ -11,12 +11,14 @@ namespace Infrastructure.Configurations;
 /// </summary>
 public sealed class MemberConfiguration : IEntityTypeConfiguration<Member>
 {
+    internal const string CollectionName = "members";
+
     /// <inheritdoc />
     public void Configure(EntityTypeBuilder<Member> builder)
     {
         ArgumentNullException.ThrowIfNull(builder);
 
-        builder.ToCollection("members");
+        builder.ToCollection(CollectionName);
 
         builder.HasKey(m => m.Id);
         builder.HasIndex(m => m.IdentifyName).IsUnique();

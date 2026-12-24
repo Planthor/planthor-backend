@@ -6,14 +6,35 @@ on:
     tags:
       - "[0-9]+.[0-9]+.[0-9]+"
   pull_request:
-    branches: ["main"]
+    branches: ["main", "develop"]
     types:
       - opened
       - reopened
       - synchronize
 
 jobs:
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      image: ${{ steps.filter.outputs.image }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2 # PR merge commit and its parent on the base branch
+
+      # Only PRs are filtered; pushes and tags always run.
+      - name: Filter changed files
+        id: filter
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
+        run: .github/scripts/detect-changes.sh "$BASE"
+
   docker-build:
+    needs: [changes]
+    if: needs.changes.outputs.image == 'true'
     runs-on: ubuntu-latest
     name: Build and publish backend image
     permissions:

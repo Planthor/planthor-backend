@@ -1,6 +1,6 @@
-# Ignore build output directories
-bin/
-obj/
+# Ignore build output directories (any depth: host obj/ breaks the container restore)
+**/bin/
+**/obj/
 
 # Ignore user-specific files
 *.user
@@ -55,3 +55,12 @@ TestResults/
 # Ignore tests and large data folders
 tests/
 .gemini/
+
+# Not needed to build the image (and would bust the build cache when they change)
+.github/
+.agents/
+.claude/
+deploy/
+tools/
+**/*.md
+.env*

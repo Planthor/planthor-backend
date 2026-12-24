@@ -1,0 +1,25 @@
+# Base: raw manifests describing the app, independent of any cluster.
+# Namespace, hostnames and environment-specific settings come from overlays/.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  # Quartz PostgreSQL (sync-wave -1, ready before the API)
+  - postgres/service.yaml
+  - postgres/statefulset.yaml
+  - postgres/networkpolicy.yaml
+  # API
+  - serviceaccount.yaml
+  - deployment.yaml
+  - service.yaml
+  - pdb.yaml
+configMapGenerator:
+  # Byte-identical copy of deploy/docker-compose/quartz/tables_postgres.sql
+  # (kustomize cannot read outside this folder; CI fails if they drift).
+  - name: quartz-postgres-initdb
+    files:
+      - 001-quartz.sql=postgres/quartz-schema.sql
+    options:
+      labels:
+        app.kubernetes.io/name: quartz-postgres
+      annotations:
+        argocd.argoproj.io/sync-wave: "-1"
