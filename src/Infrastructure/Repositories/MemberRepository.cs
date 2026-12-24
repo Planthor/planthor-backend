@@ -6,6 +6,7 @@ using Domain.Members;
 using Infrastructure.Configurations;
 using Infrastructure.Context;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.Driver;
@@ -84,10 +85,22 @@ public sealed class MemberRepository(PlanthorDbContext context) : BaseRepository
                 throw new InvalidOperationException($"Member with ID {member.Id} not found.");
             }
 
-            // Already saved above: SaveChanges only publishes the domain events.
-            Context.Entry(member).State = EntityState.Unchanged;
+            // Mark the fields as saved. Setting the entry to Unchanged instead would revert the
+            // member to the values it was loaded with.
+            var entry = Context.Entry(member);
+            MarkSaved(entry.Property(m => m.PathAvatar));
+            MarkSaved(entry.Property(m => m.LastUpdatedAt));
+            MarkSaved(entry.Property(m => m.LastUpdatedBy));
+
+            // Nothing left to write for the avatar: this publishes the domain events.
             await Context.SaveChangesAsync(cancellationToken);
         }
+    }
+
+    private static void MarkSaved<TProperty>(PropertyEntry<Member, TProperty> property)
+    {
+        property.OriginalValue = property.CurrentValue;
+        property.IsModified = false;
     }
 
     private static BsonBinaryData ToBson(Guid value) => new(value, GuidRepresentation.Standard);

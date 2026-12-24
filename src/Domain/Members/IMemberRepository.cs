@@ -53,7 +53,7 @@ public interface IMemberRepository : IWriteRepository<Member>
     /// Saves only the avatar path and the audit stamp of a member loaded by this repository,
     /// then publishes its domain events. Unlike <c>SaveChangesAsync</c>, it does not rewrite the
     /// member's connections, so changes other processes saved since the read are kept.
-    /// Any other pending change on the member is not saved.
+    /// Use it when the avatar is the only pending change: others are saved the usual way.
     /// </summary>
     /// <param name="member">The member whose avatar was updated.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
