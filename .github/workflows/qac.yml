@@ -1,5 +1,7 @@
 ﻿name: Code Analysis
 
+# Coverage and SonarCloud, only when .NET code changed.
+
 on:
   push:
     branches: ["main", "develop"]
@@ -7,9 +9,32 @@ on:
     branches: ["main", "develop"]
 
 jobs:
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      dotnet: ${{ steps.filter.outputs.dotnet }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      # PR: compare with the base branch. Push: compare with the commit before the push; if
+      # that is unknown (new branch, force push), run everything.
+      - name: Filter changed files
+        id: filter
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+        run: |
+          git cat-file -e "${BASE}^{commit}" 2>/dev/null || BASE=""
+          .github/scripts/detect-changes.sh "$BASE"
 
   coverage:
     name: Run Coverage
+    needs: [changes]
+    if: needs.changes.outputs.dotnet == 'true'
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout code
@@ -107,6 +132,7 @@ jobs:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         run: |
           dotnet tool install --global dotnet-sonarscanner
+          # scanAll=false: analyze the .NET projects only, not other files in the repo.
           dotnet sonarscanner begin \
           /k:"Planthor_PlanthorWebApi" \
           /o:"planthor" \
@@ -118,6 +144,7 @@ jobs:
           /d:sonar.test.exclusions="**/wwwroot/lib/**" \
           /d:sonar.cs.opencover.reportsPaths="coverage-report/**/coverage.opencover.xml" \
           /d:sonar.plsql.file.suffixes="-" \
+          /d:sonar.scanner.scanAll=false \
           $SONAR_PR_PARAMS
           dotnet restore
           dotnet build --no-incremental

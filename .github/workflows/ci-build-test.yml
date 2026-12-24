@@ -39,29 +39,9 @@ jobs:
 
       - name: Filter changed files
         id: filter
-        run: |
-          code=false
-          manifests=false
-          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
-            code=true
-            manifests=true
-          else
-            files="$(git diff --name-only --no-renames HEAD^1 HEAD)"
-            while IFS= read -r file; do
-              case "$file" in
-                .github/workflows/*) code=true; manifests=true ;;
-                # The Quartz schema is used by the tests and copied into the manifests.
-                deploy/docker-compose/quartz/*) code=true; manifests=true ;;
-                *.md | LICENSE | .agents/* | .vscode/* | .github/* | deploy/env/*) ;;
-                deploy/k8s/*) manifests=true ;;
-                # Anything not listed counts as code: a new folder is tested by default.
-                *) code=true ;;
-              esac
-            done <<< "$files"
-          fi
-          echo "code=$code" >> "$GITHUB_OUTPUT"
-          echo "manifests=$manifests" >> "$GITHUB_OUTPUT"
-          echo "Changes: code=\`$code\`, manifests=\`$manifests\`" >> "$GITHUB_STEP_SUMMARY"
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
+        run: .github/scripts/detect-changes.sh "$BASE"
 
   build-test:
     name: Build and test

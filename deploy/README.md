@@ -192,12 +192,14 @@ cannot manage projects.
 
 ```
 PR to main / develop ─► ci-build-test.yml   build + test, validate manifests (skips what the PR cannot affect)
-                        qac.yml, security-scan.yml, docker-build.yml (no push)
+                        qac.yml, docker-build.yml (no push; same skipping), security-scan.yml
 
 push to main ─────────► same checks; docker-build.yml pushes :<sha> and :latest
                         (nothing is deployed)
 
-push to develop ──────► cd-develop.yml   (qac.yml and security-scan.yml run next to it)
+push to develop ──────► cd-develop.yml   (security-scan.yml, and qac.yml if .NET code changed, run next to it)
+                          ├─ detect changes since the last successful push run;
+                          │    docs only: stop here, tests only: stop after the checks
                           ├─ ci-build-test.yml (reused)
                           ├─ push ghcr.io/planthor/webapi:{<sha>,develop}
                           └─ deploy, only if ARGOCD_DEPLOY_ENABLED is `true`   [environment: production]
@@ -216,7 +218,9 @@ blocks the queue, so reject it first.
 gh workflow run cd-develop.yml --ref develop -f sha=<full commit SHA>
 ```
 
-This works only for `develop` commits that already contain this setup and have an image.
+This works only for `develop` commits that already contain this setup and have an image
+(docs-only and test-only pushes have none). After a rollback, a docs-only push does not roll
+forward again; push a fix or run the workflow with the newer SHA.
 
 ## Switching production to this repo
 
@@ -233,7 +237,8 @@ Both repos define the same Argo CD app, so **only one may deploy at a time**. To
    `kubectl apply -n argocd -f deploy/k8s/argocd/appproject.yaml`
 4. In this repo, create the GitHub environment `production`: deployment branch `develop`
    only, required reviewers, secret `ARGOCD_AUTH_TOKEN` (`k8s/bootstrap/README.md`, step 2).
-5. Turn the deploy on and push to `develop`:
+5. Turn the deploy on, then push a code or manifest change to `develop` (a docs-only push
+   deploys nothing), or run the workflow by hand with a `develop` SHA that has an image:
    `gh variable set ARGOCD_DEPLOY_ENABLED --body true -R Planthor/planthor-backend`
 
 The namespace, database volume and secrets stay as they are. To go back, set

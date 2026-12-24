@@ -507,10 +507,10 @@ production is deployed from `devops-self-training/planthor-backend`.
 | Workflow | Trigger | Purpose |
 | --- | --- | --- |
 | `ci-build-test.yml` | PR, push to `main`, manual, reused | Build and test, validate manifests. PRs skip jobs they cannot affect |
-| `qac.yml` | PR, push to `main` / `develop` | Coverage and SonarCloud |
+| `qac.yml` | PR, push to `main` / `develop` | Coverage and SonarCloud, .NET projects only. Skipped when no .NET code changed |
 | `security-scan.yml` | PR, push to `main` / `develop` | Gitleaks |
-| `docker-build.yml` | PR, push to `main`, version tags | Docker build; pushes to the three registries except on PRs |
-| `cd-develop.yml` | push to `develop`, manual | Checks, publish `:<sha>`, deploy through Argo CD; manual run = rollback |
+| `docker-build.yml` | PR, push to `main`, version tags | Docker build; pushes to the three registries except on PRs. Skipped on PRs that do not change the image |
+| `cd-develop.yml` | push to `develop`, manual | Checks, publish `:<sha>`, deploy through Argo CD; manual run = rollback. Docs-only and test-only pushes deploy nothing |
 
 ### Deploying
 

@@ -97,10 +97,13 @@ Workflows (`.github/workflows/`):
 | File | Trigger | Does |
 |---|---|---|
 | `ci-build-test.yml` | PR, push to `main`, manual, `workflow_call` | build + test, validate manifests; on PRs, jobs the PR cannot affect are skipped; `CI passed` is the check to require |
-| `qac.yml` | PR, push to `main` / `develop` | coverage + SonarCloud |
+| `qac.yml` | PR, push to `main` / `develop` | coverage + SonarCloud, .NET projects only; skipped when no .NET code changed |
 | `security-scan.yml` | PR, push to `main` / `develop` | gitleaks |
-| `docker-build.yml` | PR, push to `main`, version tags | Docker build; pushes to Google Artifact Registry, Docker Hub and GHCR except on PRs |
-| `cd-develop.yml` | push to `develop`, manual (rollback) | checks, push `ghcr.io/planthor/webapi:<sha>`, then Argo CD deploy pinned to that SHA |
+| `docker-build.yml` | PR, push to `main`, version tags | Docker build; pushes to Google Artifact Registry, Docker Hub and GHCR except on PRs; skipped on PRs that do not change the image |
+| `cd-develop.yml` | push to `develop`, manual (rollback) | checks, push `ghcr.io/planthor/webapi:<sha>`, then Argo CD deploy pinned to that SHA; skipped when neither image nor manifests changed since the last successful push run |
+
+The path rules for all of these live in `.github/scripts/detect-changes.sh`. Update it when a
+folder is added that needs no tests or is not part of the image.
 
 The deploy job of `cd-develop.yml` is skipped unless the repository variable
 `ARGOCD_DEPLOY_ENABLED` is `true`. Until then production is deployed from
