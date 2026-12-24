@@ -38,7 +38,8 @@ public sealed class UpdateMemberAvatarCommandHandler(
 
         member.UpdateAvatar(request.AvatarPath, clock);
 
-        await memberRepository.UpdateAsync(member, cancellationToken);
-        await memberRepository.SaveChangesAsync(cancellationToken);
+        // Saves the avatar only: SyncIdentityJob may add connections to the same member at the
+        // same time, and saving the whole member would overwrite them.
+        await memberRepository.SaveAvatarAsync(member, cancellationToken);
     }
 }

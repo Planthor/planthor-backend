@@ -48,4 +48,16 @@ public interface IMemberRepository : IWriteRepository<Member>
         string connectionTypeId,
         string externalUserId,
         CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Saves only the avatar path and the audit stamp of a member loaded by this repository,
+    /// then publishes its domain events. Unlike <c>SaveChangesAsync</c>, it does not rewrite the
+    /// member's connections, so changes other processes saved since the read are kept.
+    /// Any other pending change on the member is not saved.
+    /// </summary>
+    /// <param name="member">The member whose avatar was updated.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>A task representing the asynchronous operation.</returns>
+    /// <exception cref="InvalidOperationException">The member no longer exists.</exception>
+    Task SaveAvatarAsync(Member member, CancellationToken cancellationToken);
 }
